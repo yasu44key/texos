@@ -820,6 +820,66 @@ pub(crate) fn comfy_analyze(
 mod tests {
     use super::*;
 
+    fn flux3_preset() -> Value {
+        parse_workflow(include_str!("../../src/presets/comfy/flux3-klein-int8.json")).unwrap()
+    }
+
+    #[test]
+    fn flux3_preset_binds_prompt_and_generation_parameters() {
+        let wf = flux3_preset();
+        let output = detect_output(&wf).unwrap();
+        assert_eq!(output, "9");
+        let (bindings, notes) = detect_bindings(&wf, &output);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(bindings.len(), 6);
+        assert_eq!(find(&bindings, "prompt").map(|b| (b.node.as_str(), b.input.as_str())), Some(("4", "text")));
+        // ConditioningZeroOut shares the positive encoder; it must not become a negative-prompt binding.
+        assert!(find(&bindings, "negative").is_none());
+        let values = SlotValues {
+            prompt: "a brass robot tending a greenhouse".into(),
+            seed: 7631, steps: Some(16), guidance: Some(1.0),
+            width: Some(768), height: Some(512), ..Default::default()
+        };
+        let (body, notes) = build_prompt(&wf, &bindings, &values).unwrap();
+        assert!(notes.is_empty());
+        assert_eq!(body["4"]["inputs"]["text"], values.prompt);
+        assert_eq!(body["7"]["inputs"]["seed"], 7631);
+        assert_eq!(body["7"]["inputs"]["steps"], 16);
+        assert_eq!(body["7"]["inputs"]["cfg"], 1.0);
+        assert_eq!(body["6"]["inputs"]["width"], 768);
+        assert_eq!(body["6"]["inputs"]["height"], 512);
+        assert_eq!(body["7"]["inputs"]["negative"], json!(["5", 0]));
+        assert_eq!(wf["4"]["inputs"]["text"], "");
+    }
+
+    /// Local ComfyUI with the three FLUX 3 INT8 preset weights installed.
+    #[test]
+    #[ignore]
+    fn comfy_live_flux3_preset() {
+        let wf = flux3_preset();
+        let output = detect_output(&wf).unwrap();
+        let (bindings, _) = detect_bindings(&wf, &output);
+        let endpoint = std::env::var("TEXOS_COMFY_ENDPOINT").unwrap_or_else(|_| COMFY_DEFAULT_URL.into());
+        let info = get_json(&endpoint, "/object_info", 15).unwrap();
+        let (errors, _) = validate(&wf, &bindings, Some(&output), &info);
+        assert!(errors.is_empty(), "{errors:?}");
+        let spec = crate::flow::parse_spec(&json!({
+            "builtin": "t2i", "backend": "comfyui", "model": "flux3-klein-int8",
+            "endpoint": endpoint, "comfy_workflow": wf, "comfy_bindings": bindings,
+            "comfy_output": output, "steps": 16, "guidance": 1.0,
+            "width": 768, "height": 512, "seed": 7631, "timeout_secs": 180
+        }).to_string()).unwrap();
+        let result = run(&spec,
+            "A cinematic macro photograph of a handcrafted miniature Japanese coffee shop in the rain. Warm amber windows illuminate a small cream cat sitting in the doorway. Wet stone paving reflects the light. Weathered timber, copper pipes, a red paper umbrella, cool blue evening mist, realistic materials and gentle depth of field.",
+            &[], &AtomicBool::new(false)).unwrap();
+        let image = image::load_from_memory(&result.bytes).unwrap();
+        assert_eq!((image.width(), image.height()), (768, 512));
+        assert_eq!(result.mime, "image/png");
+        let output = std::env::temp_dir().join("texos_flux3_live.png");
+        std::fs::write(&output, &result.bytes).unwrap();
+        eprintln!("FLUX3 preset generated {} bytes -> {}", result.bytes.len(), output.display());
+    }
+
     /// Qwen-Image 2.1 t2i テンプレートを API 形式にしたもの（実機 /history から採取・長文は短縮）。
     fn qwen_t2i() -> Value {
         serde_json::from_str(r#"{

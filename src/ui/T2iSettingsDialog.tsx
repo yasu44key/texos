@@ -65,7 +65,7 @@ export function T2iSettingsDialog({ initialLabel, initialSpec, models, known = [
 
   const [label, setLabel] = useState(initialLabel);
   const [backend, setBackend] = useState(init.backend === "comfyui" || initialBackend === "comfyui" ? "comfyui" : "diffusers");
-  const [model, setModel] = useState(init.model || models[0] || "sd1.5");
+  const [model, setModel] = useState((init.backend === "comfyui" ? undefined : init.model) || models[0] || "sd1.5");
   const [negative, setNegative] = useState(init.negative ?? "");
   const [steps, setSteps] = useState(String(init.steps ?? 25));
   const [guidance, setGuidance] = useState(String(init.guidance ?? 7.5));
