@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useEffect, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import * as XLSX from "xlsx";
@@ -111,7 +112,7 @@ export function DocPreview({
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          📄 {label}（読み取り専用プレビュー）
+          <IconText icon="text">{label}（読み取り専用プレビュー）</IconText>
         </span>
         <button
           onClick={onClose}

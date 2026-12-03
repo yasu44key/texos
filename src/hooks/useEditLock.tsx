@@ -4,6 +4,7 @@
 // - この PC を操作したら edit_touch を呼ぶ（取れるなら編集権を取る・生存の合図）。
 // - 「表示のみ」の間はパンとズームだけできる（Canvas の readOnly）。キー操作は通さない。
 // - 編集するには上部の「編集権を取得」を押す（相手が操作中なら「引き継ぐ」）。
+import { IconText } from "../ui/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -136,18 +137,18 @@ export function EditLockLayer(props: {
     // 持ち主のまま手放している。操作すればそのまま続けられるので、覆いは置かない。
     return (
       <div className="edit-lock-banner" style={{ ...pill, pointerEvents: "none", opacity: 0.8 }}>
-        👁 表示のみ（操作すると編集に戻ります）
+        <IconText icon="eye">表示のみ（操作すると編集に戻ります）</IconText>
       </div>
     );
   }
   const busy = s.holder_active && !!s.holder;
   return (
     <div className="edit-lock-banner" style={pill} onMouseDown={(e) => e.stopPropagation()}>
-      <span>
+      <IconText icon={busy ? "hand" : "eye"}>
         {busy
-          ? `✋ ${s.holder} で編集中です（この PC は表示のみ）`
-          : `👁 表示のみ${s.holder ? `（編集権: ${s.holder}）` : ""}`}
-      </span>
+          ? `${s.holder} で編集中です（この PC は表示のみ）`
+          : `表示のみ${s.holder ? `（編集権: ${s.holder}）` : ""}`}
+      </IconText>
       <button
         onClick={props.takeover}
         style={{

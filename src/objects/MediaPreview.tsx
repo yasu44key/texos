@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useEffect, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { usePanelResize, widthHandleStyle, cornerHandleStyle, panelMouseDown } from "./panelResize";
@@ -71,7 +72,7 @@ export function MediaPreview({
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {kind === "pdf" ? "📄" : "🎬"} {label}
+          <IconText icon={kind === "pdf" ? "text" : "film"}>{label}</IconText>
         </span>
         <button
           onClick={onClose}

@@ -654,7 +654,7 @@ fn index_report(name: &str, model: &str, root: &Path, db_path: &Path, st: &Index
             md.push_str(&format!("- {n}\n"));
         }
     }
-    md.push_str("\nこのカードを 🔎 検索カードにつなぐと、この索引から探します。\n");
+    md.push_str("\nこのカードを文書検索カードにつなぐと、この索引から探します。\n");
     // v1.13.1: 索引した文書の一覧（エージェントがこのカードを読めば、フォルダ全体を見渡して整理の案を作れる。
     // 検索は問いに近い数件しか返さないので、一覧が無いと「全体を分けて」に答えられなかった）。
     md.push_str(&doc_list_md(&indexed_docs(db_path)));
@@ -780,7 +780,7 @@ fn is_text(pl: &FlowPayload) -> bool {
     pl.mime.starts_with("text/") || matches!(pl.ext.as_str(), "md" | "txt" | "csv" | "json")
 }
 
-/// 📚 索引カード。接続したカード（テキスト）とフォルダ（パラメータ欄・空欄で入力も無ければ
+/// 文書の索引カード。接続したカード（テキスト）とフォルダ（パラメータ欄・空欄で入力も無ければ
 /// プロジェクト直下）を読んで、差分で索引を作り直す。
 pub(crate) fn run_rag_index(
     app: &tauri::AppHandle,
@@ -855,7 +855,7 @@ pub(crate) fn run_rag_index(
     }
 }
 
-/// 🔎 検索カード。入力のうち索引レポートは「どの索引か」、それ以外は問い。
+/// 文書検索カード。入力のうち索引レポートは「どの索引か」、それ以外は問い。
 /// 問いが無ければパラメータ欄の問い。ヒット0件は None（呼び出し側が no-data にする）。
 pub(crate) fn run_rag_search(
     p: &Project,
@@ -907,7 +907,7 @@ pub(crate) fn search_md(
 ) -> Result<Option<String>, String> {
     let db_path = index_path(root, name);
     if !db_path.is_file() {
-        return Err(format!("索引「{name}」がまだありません — 先に 📚 索引カードを実行してください"));
+        return Err(format!("索引「{name}」がまだありません — 先に文書の索引カードを実行してください"));
     }
     let model = open_db(&db_path)
         .map(|c| meta_get(&c, "model"))?

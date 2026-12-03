@@ -1,3 +1,4 @@
+import { IconText } from "./icons";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -116,7 +117,7 @@ export function AppPicker({ onPick, onCancel }: Props) {
                 onMouseEnter={(e) => (e.currentTarget.style.background = "var(--panel-header-bg, #2a3346)")}
                 onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
               >
-                🚀 {a.name}
+                <IconText icon="launcher">{a.name}</IconText>
               </button>
             ))
           )}

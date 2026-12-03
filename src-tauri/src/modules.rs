@@ -820,7 +820,7 @@ pub(crate) fn place_module_from_library(
         None
     } else {
         let text = format!(
-            "⚠ モジュール「{}」の依存が未導入です\n\n{}\n\nこのモジュールは外部プログラム・AI環境を使用します。初回実行時にセットアップを求められることがあります。",
+            "モジュール「{}」の依存が未導入です\n\n{}\n\nこのモジュールは外部プログラム・AI環境を使用します。初回実行時にセットアップを求められることがあります。",
             m.name,
             missing.iter().map(|s| format!("・{s}")).collect::<Vec<_>>().join("\n")
         );

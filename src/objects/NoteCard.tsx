@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useRef, useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { startCtrlCloneDrag } from "./ctrlCloneDrag";
@@ -257,7 +258,7 @@ export function NoteCard({
     >
       {fileRef && !editing && (
         <div style={{ fontSize: 9, color: "#6fae9c", marginBottom: 4, fontWeight: 400 }}>
-          🔗 {fileRef.split(/[\\/]/).pop()}
+          <IconText icon="link" gap={3}>{fileRef.split(/[\\/]/).pop()}</IconText>
         </div>
       )}
       {editing ? (

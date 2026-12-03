@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -33,8 +34,8 @@ const THINKER_STATE: Record<string, string> = {
   generating: "生成中",
 };
 function thinkerLine(v: VoiceEvent): string {
-  if (!v.head) return "🧠 思考役なし（Strata も LM Studio も使えません）";
-  let line = `🧠 ${v.head}：${THINKER_STATE[v.state ?? ""] ?? v.state ?? ""}`;
+  if (!v.head) return "思考役なし（Strata も LM Studio も使えません）";
+  let line = `思考役 ${v.head}：${THINKER_STATE[v.state ?? ""] ?? v.state ?? ""}`;
   if (v.queued) line += `（${v.queued}件待ち）`;
   if (v.busy) line += `・考え中 ${v.busy}件`;
   return line;
@@ -115,11 +116,11 @@ export function VoiceStatus({
           setLevel(v.rms ?? 0);
           break;
         case "utterance":
-          setLast(`${v.source === "text" ? "⌨" : v.source === "card" ? "📄" : ""}「${v.text ?? ""}」`);
+          setLast(`${v.source === "text" ? "（入力）" : v.source === "card" ? "（カード）" : ""}「${v.text ?? ""}」`);
           break;
         case "speaking":
           setSpeaking(true);
-          setLast(`🔊 ${v.text ?? ""}`);
+          setLast(`読み上げ：${v.text ?? ""}`);
           break;
         case "spoken":
           setSpeaking(false);
@@ -128,8 +129,8 @@ export function VoiceStatus({
           if (v.kind === "fire") setLast(`→ ${v.label}（${v.content ?? ""}）`);
           else if (v.kind === "classifying") setLast(`「${v.text ?? ""}」→ 考え中…`);
           else if (v.kind === "reply") setLast(`「${v.text ?? ""}」`);
-          else if (v.kind === "think") setLast(`🧠 考え中：${v.text ?? ""}`);
-          else if (v.kind === "thought") setLast(`🧠 ${v.text ?? ""}`);
+          else if (v.kind === "think") setLast(`考え中：${v.text ?? ""}`);
+          else if (v.kind === "thought") setLast(`思考：${v.text ?? ""}`);
           else if (v.kind === "reset") setLast("（会話をリセット）");
           else if (v.kind === "nomatch") setLast(`「${v.text ?? ""}」（該当なし）`);
           else if (v.kind === "hush") setLast("（読み上げ停止）");
@@ -199,8 +200,8 @@ export function VoiceStatus({
       }}
     >
       <div style={{ fontWeight: 600, color: STATE_COLOR[state] ?? "inherit" }}>
-        🎙 {label}
-        {speaking && <span style={{ color: "#f0c070", marginLeft: 6 }}>🔊 報告中</span>}
+        <IconText icon="mic">{label}</IconText>
+        {speaking && <span style={{ color: "#f0c070", marginLeft: 6 }}><IconText icon="speaker" gap={3}>報告中</IconText></span>}
       </div>
       {live && (
         <div

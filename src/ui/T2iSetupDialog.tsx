@@ -1,3 +1,4 @@
+import { Icon, IconText } from "./icons";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -301,7 +302,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
         {/* この PC の構成と推奨（WS3）。推奨の根拠をユーザーが見られるように。 */}
         {spec && (
           <div style={{ ...sec, background: "#5fbf7714", borderColor: "#5fbf7750" }}>
-            <div style={secTitle}>🖥️ この PC の構成 — {spec.tier}</div>
+            <div style={secTitle}><IconText icon="monitor">この PC の構成 — {spec.tier}</IconText></div>
             <div style={note}>
               GPU: {spec.gpu ? `${spec.gpu.name}（VRAM ${(spec.gpu.vram_mb / 1024).toFixed(1)}GB）` : "対応 GPU 未検出（CPU 動作）"}
               {spec.ram_mb > 0 && <> ／ RAM: {(spec.ram_mb / 1024).toFixed(1)}GB</>}
@@ -316,7 +317,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
               onClick={() => void refreshSpec()}
               title="ドライバやグラフィックボードを入れ替えたあとに押すと再検出します"
             >
-              🔄 スペックを再検出
+              <IconText icon="refresh">スペックを再検出</IconText>
             </button>
           </div>
         )}
@@ -366,7 +367,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
                       }}
                     >
                       <div style={{ ...note, color: "#5fbf77", marginBottom: 6, lineHeight: 1.6 }}>
-                        ✨ <b>GPU（{spec?.gpu?.name}）が使えるようになりました。</b>
+                        <Icon name="sparkles" style={{ marginRight: 4 }} /><b>GPU（{spec?.gpu?.name}）が使えるようになりました。</b>
                         <br />
                         今の環境は CPU 版で構築されているため、GPU 版に再構築すると画像生成が
                         大幅に速くなります。下のボタンで切り替えることをお勧めします
@@ -434,7 +435,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
                 ) : isPartial ? (
                   // 中断/失敗で不完全: 続きから再取得（HFが自動レジューム）／破棄して取り直す。
                   <>
-                    <span style={{ color: "#d9a06a" }}>⚠ 不完全</span>
+                    <span style={{ color: "#d9a06a" }}><IconText icon="warn" gap={3}>不完全</IconText></span>
                     <button
                       style={btn}
                       disabled={busy !== null || !st.deps_ok}
@@ -464,7 +465,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
                         >
                           ダウンロード
                         </button>
-                        <span style={{ ...note, color: "#5fbf77" }}>🔑 トークン設定済み</span>
+                        <span style={{ ...note, color: "#5fbf77" }}><IconText icon="key" gap={3}>トークン設定済み</IconText></span>
                         <button style={btnGhost} onClick={() => setShowToken((v) => !v)}>
                           {showToken ? "閉じる" : "トークンを再設定"}
                         </button>
@@ -536,7 +537,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
                 </div>
                 <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                   <button style={btnGhost} onClick={() => void openFolder()}>
-                    📁 配置先フォルダを開く
+                    <IconText icon="folder">配置先フォルダを開く</IconText>
                   </button>
                   <button
                     style={btnGhost}
@@ -546,7 +547,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
                       void refreshInspect();
                     }}
                   >
-                    🔄 更新（再スキャン）
+                    <IconText icon="refresh">更新（再スキャン）</IconText>
                   </button>
                   <span style={{ color: "var(--panel-muted, #6b7488)" }}>置いたら「更新」で認識されます</span>
                 </div>
@@ -556,7 +557,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
             {/* 2.5 手持ちモデル診断（v1.5.13）。エラーで弾く代わりに「使える/使えない＋推奨」を提示。 */}
             {insp && (
               <div style={sec}>
-                <div style={secTitle}>🔎 手持ちモデルの対応状況</div>
+                <div style={secTitle}><IconText icon="search">手持ちモデルの対応状況</IconText></div>
                 {insp.models.length === 0 ? (
                   <div style={note}>
                     models フォルダにモデルがありません。上でダウンロードするか、手動配置してください。
@@ -604,7 +605,7 @@ export function T2iSetupDialog({ onCancel, onReady, onUseComfy }: Props) {
                   disabled={busy !== null}
                   onClick={() => void refreshInspect()}
                 >
-                  🔄 再診断
+                  <IconText icon="refresh">再診断</IconText>
                 </button>
               </div>
             )}

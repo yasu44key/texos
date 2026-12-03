@@ -918,15 +918,15 @@ fn thinker_line(v: &serde_json::Value) -> String {
     let n = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
     let head = s("head");
     if head.is_empty() {
-        return "🧠 思考役なし（Strata も LM Studio も使えません）".into();
+        return "思考役なし（Strata も LM Studio も使えません）".into();
     }
     let state = match s("state").as_str() {
         "idle" | "ready" => "待機中",
         "reading" => "読み込み中",
         "generating" => "生成中",
-        other => return format!("🧠 {head}：{other}"),
+        other => return format!("思考役 {head}：{other}"),
     };
-    let mut line = format!("🧠 {head}：{state}");
+    let mut line = format!("思考役 {head}：{state}");
     if n("queued") > 0 {
         line.push_str(&format!("（{}件待ち）", n("queued")));
     }
@@ -954,17 +954,17 @@ fn emit_event(app: &tauri::AppHandle, card: &str, mut v: serde_json::Value) {
             Some("error") => st.message = s("message"),
             Some("thinker") => st.thinker = thinker_line(&v),
             Some("utterance") => st.last = format!("「{}」", s("text")),
-            Some("speaking") => st.last = format!("🔊 {}", s("text")),
+            Some("speaking") => st.last = format!("読み上げ：{}", s("text")),
             Some("reflex") => match s("kind").as_str() {
                 "fire" => st.last = format!("→ {}（{}）", s("label"), s("content")),
                 "classifying" => st.last = format!("「{}」→ 考え中…", s("text")),
                 "reply" => st.last = format!("「{}」", s("text")),
                 "gather" => {
                     let n = v.get("count").and_then(|c| c.as_u64()).unwrap_or(0);
-                    st.last = format!("📝 {}：聞き取り中（{n}件）— 「以上」で確定", s("label"));
+                    st.last = format!("{}：聞き取り中（{n}件）— 「以上」で確定", s("label"));
                 }
-                "think" => st.last = format!("🧠 考え中：{}", s("text")),
-                "thought" => st.last = format!("🧠 {}", s("text")),
+                "think" => st.last = format!("考え中：{}", s("text")),
+                "thought" => st.last = format!("思考：{}", s("text")),
                 "reset" => st.last = "（会話をリセット）".into(),
                 "nomatch" => st.last = format!("「{}」（該当なし）", s("text")),
                 "hush" => st.last = "（読み上げ停止）".into(),
@@ -1400,21 +1400,21 @@ fn log_utterance(card: &str, root: &Path, role: &str, text: &str, extra: serde_j
     {
         let src = rt().lock().unwrap().log_ctx.get(card).map(|c| c.1).unwrap_or("mic");
         let mark = match src {
-            "text" => "⌨",
-            "card" => "📄",
-            _ => "🎙",
+            "text" => "（入力）",
+            "card" => "（カード）",
+            _ => "",
         };
         let g = |k: &str| extra.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         let mut lines = vec![format!("- {} {mark}「{text}」", md_time())];
         let reply = g("reply");
         if !reply.is_empty() {
-            lines.push(format!("  - 🤖 {reply}"));
+            lines.push(format!("  - 返事：{reply}"));
         }
         match role {
-            "supervisor" => lines.push(format!("  - ⏹ {}", g("action"))),
-            "think" => lines.push(format!("  - 🧠 思考役へ：{}", g("question"))),
-            "gather" if extra.get("start").is_some() => lines.push(format!("  - 📝 {}：聞き取り開始", g("target"))),
-            "gather" => lines.push(format!("  - 📝 {}：追記", g("target"))),
+            "supervisor" => lines.push(format!("  - 停止：{}", g("action"))),
+            "think" => lines.push(format!("  - 思考役へ：{}", g("question"))),
+            "gather" if extra.get("start").is_some() => lines.push(format!("  - {}：聞き取り開始", g("target"))),
+            "gather" => lines.push(format!("  - {}：追記", g("target"))),
             "command" | "dictation" => {
                 let targets: Vec<String> = extra
                     .get("targets")
@@ -1702,7 +1702,7 @@ fn start_think(
                     }
                     let _ = write!(f, "{entry}");
                 }
-                md_append(&card, &format!("- {} 🧠 {}：{}", md_time(), a.head, short(&a.summary, 80)));
+                md_append(&card, &format!("- {} 思考役 {}：{}", md_time(), a.head, short(&a.summary, 80)));
                 // 窓口の会話にも要約を残す（続けて「それって…」と聞けるように）。
                 rt().lock().unwrap().history.entry(card.clone()).or_default().push((
                     "assistant".into(),
@@ -1715,7 +1715,7 @@ fn start_think(
                 }
             }
             Err(e) => {
-                md_append(&card, &format!("- {} 🧠 ✗ {}", md_time(), short(&e, 80)));
+                md_append(&card, &format!("- {} 思考役 ✗ {}", md_time(), short(&e, 80)));
                 emit_event(&app, &card, serde_json::json!({ "ev": "reflex", "kind": "thought", "text": e, "error": true }));
                 if live {
                     say(&card, &format!("考えられませんでした。{}", short(&e, 40)), "urgent");
@@ -2047,7 +2047,7 @@ fn handle_utterance(app: &tauri::AppHandle, card: &str, root: &str, text: &str, 
                 Ok(r) if r.errors.is_empty() && report != "brief" => {
                     let (spoken, detail) = result_summary(&root2, r);
                     if !detail.is_empty() {
-                        md_append(&card2, &format!("  - 📄 {detail}"));
+                        md_append(&card2, &format!("  - {detail}"));
                     }
                     (format!("{label}、終わりました。{spoken}"), "normal", "✓")
                 }
@@ -2414,7 +2414,7 @@ print(1)
     #[test]
     fn thinker_line_reads_status() {
         let v = serde_json::json!({ "head": "Strata", "state": "generating", "queued": 2, "busy": 1 });
-        assert_eq!(thinker_line(&v), "🧠 Strata：生成中（2件待ち）・考え中 1件");
+        assert_eq!(thinker_line(&v), "思考役 Strata：生成中（2件待ち）・考え中 1件");
         let v = serde_json::json!({ "head": "", "state": "down" });
         assert!(thinker_line(&v).contains("思考役なし"));
     }

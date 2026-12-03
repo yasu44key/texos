@@ -292,7 +292,7 @@ fn place(app: &tauri::AppHandle, p: &Project, fid: &str, c: &Checked, existing: 
         .execute(
             "INSERT INTO shapes (id, kind, pos_x, pos_y, width, height, created_at, label)
              VALUES (?1, 'rect', ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![sid, ox - 40.0, oy - 60.0, w, h, db::now_ms(), format!("🏗 {}", c.title)],
+            rusqlite::params![sid, ox - 40.0, oy - 60.0, w, h, db::now_ms(), c.title.clone()],
         )
         .map_err(|e| e.to_string())?;
     placed.shapes.push(sid);
@@ -556,9 +556,9 @@ pub(crate) fn build_request(
             Err(e) => return Err(format!("並べる途中で失敗しました: {e}")),
         }
     };
-    let mut md = format!("# 🏗 {}\n\n{outcome}\n\n## 依頼\n\n{request}\n\n", checked.title);
+    let mut md = format!("# {}\n\n{outcome}\n\n## 依頼\n\n{request}\n\n", checked.title);
     if !draft {
-        md.push_str(&format!("枠「🏗 {}」の中に置きました（元に戻すは Ctrl+Z）。\n\n", checked.title));
+        md.push_str(&format!("枠「{}」の中に置きました（元に戻すは Ctrl+Z）。\n\n", checked.title));
     }
     if !checked.terminals.is_empty() {
         md.push_str("## 実行するカード（▶ を押すと出来るもの）\n\n");

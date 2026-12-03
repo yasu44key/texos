@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect, lazy, Suspense } from "react";
+import { Icon, IconText, type IconName } from "../ui/icons";
 import { invoke } from "@tauri-apps/api/core";
 import { InlineTextEditor } from "./InlineTextEditor";
 import { ChatPanel } from "./ChatPanel";
@@ -114,31 +115,31 @@ interface Props {
 }
 
 // Icon by file extension (covers types with no specific MIME).
-const EXT_ICON: Record<string, string> = {
+const EXT_ICON: Record<string, IconName> = {
   // 3D
-  blend: "🧊", obj: "🧊", fbx: "🧊", gltf: "🧊", glb: "🧊", stl: "🧊",
-  "3mf": "🧊", dae: "🧊", ply: "🧊", usd: "🧊", usdz: "🧊",
+  blend: "cube", obj: "cube", fbx: "cube", gltf: "cube", glb: "cube", stl: "cube",
+  "3mf": "cube", dae: "cube", ply: "cube", usd: "cube", usdz: "cube",
   // design / raster editors
-  psd: "🎨", ai: "🎨", xcf: "🎨", kra: "🎨", clip: "🎨", afphoto: "🎨", afdesign: "🎨",
+  psd: "palette", ai: "palette", xcf: "palette", kra: "palette", clip: "palette", afphoto: "palette", afdesign: "palette",
   // office
-  doc: "📄", docx: "📄", rtf: "📄",
-  xls: "📊", xlsx: "📊",
-  ppt: "📽", pptx: "📽",
+  doc: "text", docx: "text", rtf: "text",
+  xls: "sheet", xlsx: "sheet",
+  ppt: "slides", pptx: "slides",
   // archives
-  zip: "🗜", rar: "🗜", "7z": "🗜", tar: "🗜", gz: "🗜",
+  zip: "archive", rar: "archive", "7z": "archive", tar: "archive", gz: "archive",
   // code/config
-  py: "💻", js: "💻", ts: "💻", rs: "💻", c: "💻", cpp: "💻", h: "💻", go: "💻",
-  html: "💻", css: "💻", json: "📊", csv: "📊", xml: "💻", toml: "💻", yaml: "💻", yml: "💻",
+  py: "code", js: "code", ts: "code", rs: "code", c: "code", cpp: "code", h: "code", go: "code",
+  html: "code", css: "code", json: "sheet", csv: "sheet", xml: "code", toml: "code", yaml: "code", yml: "code",
   // exe
-  exe: "⚙", msi: "⚙", bat: "⚙", sh: "⚙",
+  exe: "program", msi: "program", bat: "program", sh: "program",
   // docs
-  pdf: "📄", txt: "📝", md: "📝",
+  pdf: "text", txt: "note", md: "note",
   // fonts
-  ttf: "🔤", otf: "🔤",
+  ttf: "font", otf: "font",
 };
 
 // Windows shell icons (PNG data URLs) cached per extension / per exe path.
-// null = OS has no icon for this type; fall back to the emoji dictionary.
+// null = OS has no icon for this type; fall back to the line-icon dictionary.
 const osIconCache = new Map<string, Promise<string | null>>();
 
 function fetchOsIcon(ext: string | null, path: string | null): Promise<string | null> {
@@ -154,26 +155,26 @@ function fetchOsIcon(ext: string | null, path: string | null): Promise<string | 
   return p;
 }
 
-function iconFor(mime: string, ext?: string | null): string {
-  if (mime === "application/vnd.texos.project") return "📁";
-  if (mime === "application/vnd.texos.url") return "🔗";
-  if (mime === "application/vnd.texos.folder") return "📂";
-  if (mime === "application/vnd.texos.filter") return "⚗️";
-  if (mime === "application/vnd.texos.drop") return "📥";
-  if (mime === "application/vnd.texos.op") return "⚡";
+function iconFor(mime: string, ext?: string | null): IconName {
+  if (mime === "application/vnd.texos.project") return "project";
+  if (mime === "application/vnd.texos.url") return "link";
+  if (mime === "application/vnd.texos.folder") return "folderOpen";
+  if (mime === "application/vnd.texos.filter") return "filter";
+  if (mime === "application/vnd.texos.drop") return "drop";
+  if (mime === "application/vnd.texos.op") return "op";
   // Extension first — most specific for unknown MIME types.
   if (ext) {
     const hit = EXT_ICON[ext.toLowerCase()];
     if (hit) return hit;
   }
-  if (mime.startsWith("image/")) return "🖼";
-  if (mime.startsWith("video/")) return "🎬";
-  if (mime.startsWith("audio/")) return "🎵";
-  if (mime.startsWith("text/x-") || mime === "text/javascript") return "💻";
-  if (mime === "text/plain" || mime === "text/markdown") return "📝";
-  if (mime === "application/json" || mime === "text/csv") return "📊";
-  if (mime === "application/pdf") return "📄";
-  return "📦";
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "film";
+  if (mime.startsWith("audio/")) return "music";
+  if (mime.startsWith("text/x-") || mime === "text/javascript") return "code";
+  if (mime === "text/plain" || mime === "text/markdown") return "note";
+  if (mime === "application/json" || mime === "text/csv") return "sheet";
+  if (mime === "application/pdf") return "text";
+  return "file";
 }
 
 // v1.5: フィルタカードの Type 別ビジュアル（一目で見分けるビジュアル系TexoS）。
@@ -185,21 +186,24 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-filter, #14281e)",
     border: "#3a7a5a",
     text: "var(--card-filter-text, #7fd8b0)",
-    badge: "⚙ フィルタ",
+    icon: "wrench",
+    badge: "フィルタ",
     run: "▶ 実行",
   },
   command: {
     bg: "var(--card-bg-filter-cmd, #142828)",
     border: "#3a7a7a",
     text: "var(--card-filter-cmd-text, #7fd8d8)",
-    badge: "⌨ コマンド",
+    icon: "wrench",
+    badge: "コマンド",
     run: "▶ 実行",
   },
   generator: {
     bg: "var(--card-bg-filter-gen, #2a2114)",
     border: "#7a5d3a",
     text: "var(--card-filter-gen-text, #e8c07f)",
-    badge: "✨ ジェネレータ",
+    icon: "sparkles",
+    badge: "ジェネレータ",
     run: "▶ 生成",
   },
   // v1.12 ④ コンストラクタ: 処理系の仲間（緑）だが、押すと「カードを並べる」ので名前とボタンで見分ける。
@@ -207,7 +211,8 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-filter, #14281e)",
     border: "#3a7a5a",
     text: "var(--card-filter-text, #7fd8b0)",
-    badge: "🏗 コンストラクタ",
+    icon: "agent",
+    badge: "コンストラクタ",
     run: "▶ 構築",
   },
   // エージェントカード: 人と話す窓口なので声の窓口と同じ紫。▶ は無い（💬 話す でパネルを開いて話す）。
@@ -215,7 +220,8 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-live, #221a30)",
     border: "#7a5ab0",
     text: "var(--card-live-text, #c8a8f0)",
-    badge: "🤖 エージェント",
+    icon: "agent",
+    badge: "エージェント",
     run: "",
   },
   // シェルカード統合（2026-07-06）: cmd/PowerShell カード。従来は「⚙ フィルタ」表示で
@@ -224,7 +230,8 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-filter-cmd, #142828)",
     border: "#3a7a7a",
     text: "var(--card-filter-cmd-text, #7fd8d8)",
-    badge: "＞_ シェル",
+    icon: "wrench",
+    badge: "シェル",
     run: "▶ 実行",
   },
   // v1.5.4 WS-P2 オペレーション（kind='op'）: 琥珀系の亜種（ジェネレータより赤みを足して
@@ -233,21 +240,24 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-op, #2c1e10)",
     border: "#8a6230",
     text: "var(--card-op-text, #f0c070)",
-    badge: "⚡ トリガ",
+    icon: "op",
+    badge: "トリガ",
     run: "▶ 発行",
   },
   op_timer: {
     bg: "var(--card-bg-op, #2c1e10)",
     border: "#8a6230",
     text: "var(--card-op-text, #f0c070)",
-    badge: "⚡ タイマ",
+    icon: "op",
+    badge: "タイマ",
     run: "",
   },
   op_watch: {
     bg: "var(--card-bg-op, #2c1e10)",
     border: "#8a6230",
     text: "var(--card-op-text, #f0c070)",
-    badge: "⚡ ウォッチャ",
+    icon: "op",
+    badge: "ウォッチャ",
     run: "",
   },
   // v1.10 音声反射カード: 稼働トグルのみ・▶なし。v1.12 で「声の窓口」（常駐して人と話すカード）に
@@ -256,7 +266,8 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-live, #221a30)",
     border: "#7a5ab0",
     text: "var(--card-live-text, #c8a8f0)",
-    badge: "🎙 音声",
+    icon: "mic",
+    badge: "音声",
     run: "",
   },
   // v1.5.6 WS-M M1（§9）: IN/OUT バーチャルカード＝データレーンの口（発行系ではないので
@@ -265,6 +276,7 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-drop, #102030)",
     border: "#4a90d9",
     text: "var(--card-drop-text, #7fb0d8)",
+    icon: undefined,
     badge: "⊳ IN（入口）",
     run: "",
   },
@@ -272,6 +284,7 @@ const FILTER_TYPE_STYLES = {
     bg: "var(--card-bg-drop, #102030)",
     border: "#3a7a5a",
     text: "var(--card-filter-text, #7fd8b0)",
+    icon: undefined,
     badge: "⊲ OUT（出口）",
     run: "▶ 実行",
   },
@@ -344,6 +357,16 @@ function isT2iOf(ref: string | null | undefined): boolean {
   if (!ref) return false;
   try {
     return JSON.parse(ref).builtin === "t2i";
+  } catch {
+    return false;
+  }
+}
+
+// 2026-12 アイコン統一: 3D生成（t23d）カード判定（中央のアイコンを立方体にする）。
+function isT23dOf(ref: string | null | undefined): boolean {
+  if (!ref) return false;
+  try {
+    return JSON.parse(ref).builtin === "t23d";
   } catch {
     return false;
   }
@@ -645,11 +668,11 @@ export function ObjectCard({
         !showHints
           ? undefined
           : isAiChat
-          ? `🤖 AI対話\nダブルクリック / 💬チャット: パネルを開く\n右クリック → 設定: モデル・システム変更${memo ? `\n\n${memo}` : ""}`
+          ? `AI対話\nダブルクリック / チャット: パネルを開く\n右クリック → 設定: モデル・システム変更${memo ? `\n\n${memo}` : ""}`
           : isAgent
-          ? `🤖 エージェント（声で壁打ち）\nダブルクリック / 💬話す: パネルを開閉（聞き取りは閉じても続きます）\n右クリック → 設定: モデル・聞き取り・ウェブ検索${memo ? `\n\n${memo}` : ""}`
+          ? `エージェント（声で壁打ち）\nダブルクリック / 話す: パネルを開閉（聞き取りは閉じても続きます）\n右クリック → 設定: モデル・聞き取り・ウェブ検索${memo ? `\n\n${memo}` : ""}`
           : isT2i
-          ? `🎨 画像生成\nダブルクリック: 生成パネル（プロンプト編集＋実行） ／ ボタン: フローを実行\n右クリック → 設定: モデル・パラメータ変更${memo ? `\n\n${memo}` : ""}`
+          ? `画像生成\nダブルクリック: 生成パネル（プロンプト編集＋実行） ／ ボタン: フローを実行\n右クリック → 設定: モデル・パラメータ変更${memo ? `\n\n${memo}` : ""}`
           : isFilter
           ? `${fstyle.badge}\nダブルクリック: 設定を開く${fstyle.run ? ` ／ ボタン: ${fstyle.run}` : ""}\n右クリック: メニュー${memo ? `\n\n${memo}` : ""}`
           : isDrop
@@ -687,7 +710,7 @@ export function ObjectCard({
             cursor: "pointer",
           }}
         >
-          {runAlert.level === "error" ? "✗ " : "⚠ "}
+          {runAlert.level === "error" ? "✗ " : <Icon name="warn" size={10} style={{ marginRight: 3 }} />}
           {runAlert.message.split("\n")[0]}
         </div>
       )}
@@ -748,7 +771,7 @@ export function ObjectCard({
                 draggable={false}
               />
             ) : (
-              <span style={{ fontSize: 26, lineHeight: 1 }}>{iconFor(mimeType, ext)}</span>
+              <Icon name={isAiChat || aiModeOf(filterRef) || isAgent || ftype === "construct" ? "agent" : isT2i ? "image" : isT23dOf(filterRef) ? "cube" : iconFor(mimeType, ext)} size={28} strokeWidth={1.5} style={{ display: "block", opacity: 0.9 }} />
             )}
             <span
               onDoubleClick={onTitleDblClick}
@@ -777,11 +800,11 @@ export function ObjectCard({
               )
             )}
             {isFolder && (
-              <span style={{ fontSize: 9, color: "#d8c47f" }}>🔗 リンクフォルダ ▸</span>
+              <span style={{ fontSize: 9, color: "#d8c47f" }}><IconText icon="link" gap={3}>リンクフォルダ ▸</IconText></span>
             )}
             {isFilter && (
               <span style={{ fontSize: 9, color: fstyle.text }}>
-                {isAiChat ? "🤖 AI対話" : fstyle.badge}
+                {isAiChat ? <IconText icon="agent" gap={3}>AI対話</IconText> : fstyle.icon ? <IconText icon={fstyle.icon} gap={3}>{fstyle.badge}</IconText> : fstyle.badge}
                 {emitMidOf(filterRef) && (
                   <span title="途中の出力もキャンバスに出す（右クリックで切替）" style={{ marginLeft: 4, color: "#e0c068" }}>
                     ⤓出力
@@ -815,7 +838,7 @@ export function ObjectCard({
                   fontFamily: "sans-serif",
                 }}
               >
-                {isAiChat ? "💬 チャット" : isAgent ? "💬 話す" : fstyle.run}
+                {isAiChat ? <IconText icon="chat" gap={4}>チャット</IconText> : isAgent ? <IconText icon="chat" gap={4}>話す</IconText> : fstyle.run}
               </button>
             )}
             {/* v1.5.5: タイマ/ウォッチャの稼働/停止トグル（構成中の誤発火防止スイッチ）。
@@ -846,15 +869,15 @@ export function ObjectCard({
                   fontFamily: "sans-serif",
                 }}
               >
-                {opPaused ? "▶ 稼働開始" : "⏸ 稼働中"}
+                {opPaused ? "▶ 稼働開始" : <IconText icon="pause" gap={4}>稼働中</IconText>}
               </button>
             )}
             {isDrop && (
-              <span style={{ fontSize: 9, color: "var(--card-drop-text, #7fb0d8)" }}>📥 ここにドロップ→自動実行</span>
+              <span style={{ fontSize: 9, color: "var(--card-drop-text, #7fb0d8)" }}><IconText icon="drop" gap={3}>ここにドロップ→自動実行</IconText></span>
             )}
             {/* v1.3.11 ランチャー: 登録プログラムを起動。接続ファイルがあれば開く。 */}
             {isLauncher && (
-              <span style={{ fontSize: 9, color: "var(--card-launcher-text, #7fb0d8)" }}>🚀 ランチャー</span>
+              <span style={{ fontSize: 9, color: "var(--card-launcher-text, #7fb0d8)" }}><IconText icon="launcher" gap={3}>ランチャー</IconText></span>
             )}
             {isLauncher && (
               <button

@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useEffect, useRef, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import * as THREE from "three";
@@ -204,7 +205,7 @@ export function GlbPreview({
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          🧊 {label}
+          <IconText icon="cube">{label}</IconText>
         </span>
         <span style={{ display: "flex", gap: 6, flex: "none" }}>
           <button
@@ -221,7 +222,7 @@ export function GlbPreview({
               fontSize: 11,
             }}
           >
-            {savedMark ? "✓ 保存済" : "📷 サムネイル更新"}
+            {savedMark ? "✓ 保存済" : <IconText icon="camera" gap={4}>サムネイル更新</IconText>}
           </button>
           <button
             onClick={onClose}

@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { panelMouseDown } from "./panelResize";
@@ -50,7 +51,7 @@ export function AudioPlayer({ objId, label, top, onClose }: Props) {
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          🎵 {label}
+          <IconText icon="music">{label}</IconText>
         </span>
         <button
           onClick={onClose}

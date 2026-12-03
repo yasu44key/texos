@@ -1,3 +1,4 @@
+import { Icon, IconText, type IconName } from "./icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { VirtualBodyInfo, NoteInfo } from "../model";
 import { isTextMime } from "../model";
@@ -19,7 +20,7 @@ interface Props {
 interface Hit {
   id: string;
   kind: "card" | "note";
-  icon: string;
+  icon: IconName;
   label: string;
   detail: string | null;
   catKey: string;
@@ -27,35 +28,35 @@ interface Hit {
 
 interface Cat {
   key: string;
-  icon: string;
+  icon: IconName;
   label: string;
 }
 
 // カードの分類（チップと行アイコンの共通語彙）。既知の変種＋メディア別。
 // 将来の新 kind はハードコード漏れでも最後の分岐で「kind名そのまま」のチップになる＝埋もれない。
 function catOf(o: VirtualBodyInfo): Cat {
-  if (o.project_ref) return { key: "project", icon: "📁", label: "プロジェクト" };
-  if (o.url_ref) return { key: "url", icon: "🔗", label: "URL" };
-  if (o.folder_ref) return { key: "folder", icon: "📂", label: "フォルダ" };
+  if (o.project_ref) return { key: "project", icon: "project", label: "プロジェクト" };
+  if (o.url_ref) return { key: "url", icon: "link", label: "URL" };
+  if (o.folder_ref) return { key: "folder", icon: "folderOpen", label: "フォルダ" };
   switch (o.kind) {
     case "launcher":
-      return { key: "launcher", icon: "🚀", label: "ランチャー" };
+      return { key: "launcher", icon: "launcher", label: "ランチャー" };
     case "drop":
-      return { key: "drop", icon: "📥", label: "ドロップ" };
+      return { key: "drop", icon: "drop", label: "ドロップ" };
     case "filter":
-      return { key: "filter", icon: "⚗", label: "フィルタ" };
+      return { key: "filter", icon: "filter", label: "フィルタ" };
   }
-  if (o.mime_type.startsWith("image/")) return { key: "image", icon: "🖼", label: "画像" };
-  if (o.mime_type.startsWith("video/")) return { key: "video", icon: "🎬", label: "動画" };
-  if (o.mime_type.startsWith("audio/")) return { key: "audio", icon: "🎵", label: "音声" };
+  if (o.mime_type.startsWith("image/")) return { key: "image", icon: "image", label: "画像" };
+  if (o.mime_type.startsWith("video/")) return { key: "video", icon: "film", label: "動画" };
+  if (o.mime_type.startsWith("audio/")) return { key: "audio", icon: "music", label: "音声" };
   if (o.mime_type === "application/pdf" || (o.ext ?? "").toLowerCase() === "pdf")
-    return { key: "pdf", icon: "📕", label: "PDF" };
-  if (isTextMime(o.mime_type, o.ext)) return { key: "text", icon: "📄", label: "テキスト" };
-  if (o.kind && o.kind !== "file") return { key: `kind:${o.kind}`, icon: "🧩", label: o.kind };
-  return { key: "file", icon: "🗂", label: "その他ファイル" };
+    return { key: "pdf", icon: "text", label: "PDF" };
+  if (isTextMime(o.mime_type, o.ext)) return { key: "text", icon: "note", label: "テキスト" };
+  if (o.kind && o.kind !== "file") return { key: `kind:${o.kind}`, icon: "puzzle", label: o.kind };
+  return { key: "file", icon: "file", label: "その他ファイル" };
 }
 
-const NOTE_CAT: Cat = { key: "note", icon: "🗒", label: "コメント" };
+const NOTE_CAT: Cat = { key: "note", icon: "sticky", label: "コメント" };
 
 export function SearchDialog({ objects, notes, onFocus, onClose }: Props) {
   const [query, setQuery] = useState("");
@@ -150,7 +151,7 @@ export function SearchDialog({ objects, notes, onFocus, onClose }: Props) {
   return (
     <div style={panel} onMouseDown={(e) => e.stopPropagation()}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-        <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>🔍 カードを検索</span>
+        <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}><IconText icon="search">カードを検索</IconText></span>
         <button style={hdrBtn} onClick={onClose} title="閉じる（Esc）">
           ✕
         </button>
@@ -180,7 +181,7 @@ export function SearchDialog({ objects, notes, onFocus, onClose }: Props) {
             onClick={() => toggleCat(c.key)}
             title={`${c.label}だけを対象にする（複数選択可）`}
           >
-            {c.icon} {c.label} {c.count}
+            <IconText icon={c.icon} gap={4}>{c.label} {c.count}</IconText>
           </button>
         ))}
       </div>
@@ -199,7 +200,7 @@ export function SearchDialog({ objects, notes, onFocus, onClose }: Props) {
             onMouseEnter={(e) => (e.currentTarget.style.background = "var(--panel-btn-bg, #222a3c)")}
             onMouseLeave={(e) => (e.currentTarget.style.background = "var(--panel-input-bg, #0e121c)")}
           >
-            <span style={{ flex: "none" }}>{h.icon}</span>
+            <span style={{ flex: "none", display: "flex" }}><Icon name={h.icon} /></span>
             <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {h.label}
             </span>

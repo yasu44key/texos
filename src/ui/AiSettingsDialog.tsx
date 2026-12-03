@@ -1,3 +1,4 @@
+import { Icon, IconText } from "./icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SpecInfo } from "./T2iSetupDialog";
@@ -88,15 +89,15 @@ const THINK_LABEL: Record<string, string> = {
 
 const allUnknown = (m: ModelInfo) => Object.values(m.capabilities).every((t) => t === "unknown");
 
-/// 候補▼の各行に添える能力の印（有るものだけ）。不明は ⚠。
+/// 候補▼の各行に添える能力の印（有るものだけ）。<option> は文字しか出せないので語で書く。
 function capBadge(m: ModelInfo): string {
-  if (allUnknown(m)) return "  ⚠能力不明";
+  if (allUnknown(m)) return "  （能力不明）";
   const c = m.capabilities;
-  let b = "";
-  if (c.thinking === "yes") b += "🧠";
-  if (c.vision === "yes") b += "👁";
-  if (c.tools === "yes") b += "🔧";
-  return b ? `  ${b}` : "";
+  const b: string[] = [];
+  if (c.thinking === "yes") b.push("思考");
+  if (c.vision === "yes") b.push("画像");
+  if (c.tools === "yes") b.push("ツール");
+  return b.length ? `  ［${b.join("・")}］` : "";
 }
 
 /// Ollama は "gemma3" を "gemma3:latest" として扱う。
@@ -408,13 +409,15 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
         }}
       >
         <div style={{ fontSize: 15, marginBottom: 14, textAlign: "center" }}>
-          {isAgent
-            ? "🤖 エージェントの設定"
-            : isConstruct
-              ? "🏗 コンストラクタの設定"
-              : isVoice
-                ? "🎙 音声カードの応答 AI"
-                : "🤖 AIカードの設定"}
+          <IconText icon={isAgent ? "agent" : isConstruct ? "construct" : isVoice ? "mic" : "agent"} gap={6}>
+            {isAgent
+              ? "エージェントの設定"
+              : isConstruct
+                ? "コンストラクタの設定"
+                : isVoice
+                  ? "音声カードの応答 AI"
+                  : "AIカードの設定"}
+          </IconText>
         </div>
         {isAgent && (
           <div style={{ fontSize: 12, color: "var(--panel-muted, #8a93a8)", marginBottom: 12, lineHeight: 1.5 }}>
@@ -527,7 +530,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                   style={{ ...inp(), width: 130, flex: "none" }}
                   title={
                     "取得したモデルから選ぶ。印は機能の有無（品質を示すものではありません）:\n" +
-                    "🧠 思考　👁 画像入力　🔧 ツール　⚠ 能力不明（サーバが返さない）\n" +
+                    "［思考］思考できる　［画像］画像入力　［ツール］ツール呼び出し　（能力不明）サーバが返さない\n" +
                     "選べない行は、いまの設定では使えない機能のモデルです（理由を併記）。"
                   }
                 >
@@ -584,7 +587,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                 : "対応 GPU 未検出（CPU 動作）"}
               {spec.ram_mb > 0 && ` ／ RAM: ${(spec.ram_mb / 1024).toFixed(1)}GB`}
               {provider === "ollama" && spec.ollama_hint && (
-                <div style={{ color: "#8fb0ca", marginTop: 2 }}>💡 {spec.ollama_hint}</div>
+                <div style={{ color: "#8fb0ca", marginTop: 2 }}><Icon name="hint" style={{ marginRight: 4 }} />{spec.ollama_hint}</div>
               )}
             </div>
           )}
@@ -803,7 +806,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                   必要なときにウェブも調べる
                   <div style={{ fontSize: 11, color: "var(--panel-muted, #8a93a8)" }}>
                     この PC で動かす検索エンジン（SearXNG）を使います。外へ出るのは検索語だけで、使った検索語は会話の記録に
-                    残ります。パネルの 🌐 でも切り替えられます
+                    残ります。パネルの「ウェブ」ボタンでも切り替えられます
                   </div>
                 </span>
               </label>
@@ -821,7 +824,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                   )}
                 </select>
                 <div style={{ fontSize: 11, color: "var(--panel-muted, #8a93a8)", marginTop: 3 }}>
-                  声はこの PC の中だけで文字にします（GPU があれば GPU）。まだ手元に無いモデルは、最初の「💬 おしゃべり」の
+                  声はこの PC の中だけで文字にします（GPU があれば GPU）。まだ手元に無いモデルは、最初の「おしゃべり」の
                   ときにダウンロードします
                 </div>
               </div>
@@ -973,7 +976,7 @@ function capabilityView(m: ModelInfo, mode: "chat" | "transform") {
       {facts.length > 0 && <div>{facts.join(" ／ ")}</div>}
       {allUnknown(m) && (
         <div style={{ color: "#e0a35c" }}>
-          ⚠ このサーバは能力を返しません。選べますが、非対応の指定はエラーになることがあります（自動では送り直しません）
+          <Icon name="warn" style={{ marginRight: 4 }} />このサーバは能力を返しません。選べますが、非対応の指定はエラーになることがあります（自動では送り直しません）
         </div>
       )}
       {c.completion === "no" && (
@@ -1042,7 +1045,7 @@ function setupHint(provider: Exclude<Server, "ollama">) {
         }}
       >
         <div style={{ color: "var(--panel-text, #d6dded)", marginBottom: 2 }}>
-          💡 {provider === "lmstudio" ? "LM Studio の準備" : "OpenAI互換サーバーの準備"}
+          <Icon name="hint" style={{ marginRight: 4 }} />{provider === "lmstudio" ? "LM Studio の準備" : "OpenAI互換サーバーの準備"}
         </div>
         {lines.map((l) => (
           <div key={l}>{l}</div>

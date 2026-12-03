@@ -1,3 +1,4 @@
+import { Icon, IconText, type IconName } from "./icons";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -30,10 +31,10 @@ interface Props {
   onRestored: (id: string, kind: DeletedItem["kind"]) => void;
 }
 
-const KIND_ICON: Record<DeletedItem["kind"], string> = {
-  card: "🗂",
-  note: "🗒",
-  shape: "⬜",
+const KIND_ICON: Record<DeletedItem["kind"], IconName> = {
+  card: "file",
+  note: "sticky",
+  shape: "shape",
 };
 
 const RESTORE_CMD: Record<DeletedItem["kind"], string> = {
@@ -98,7 +99,7 @@ export function TrashDialog({ onClose, onChanged, onRestored }: Props) {
     <div style={overlay} onMouseDown={onClose}>
       <div onMouseDown={(e) => e.stopPropagation()} style={panel}>
         <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 4, textAlign: "center" }}>
-          🗑 ゴミ箱
+          <IconText icon="trash" gap={6}>ゴミ箱</IconText>
         </div>
         <div style={{ fontSize: 11, color: "var(--panel-muted, #9aa3b8)", marginBottom: 12, textAlign: "center" }}>
           削除したカード・コメント・図形の一覧。「復活」はいつでも可能（UNDO履歴を掃除した後でも）。
@@ -113,7 +114,7 @@ export function TrashDialog({ onClose, onChanged, onRestored }: Props) {
           <div style={{ maxHeight: "50vh", overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
             {items.map((it) => (
               <div key={`${it.kind}:${it.id}`} style={rowStyle}>
-                <span style={{ flex: "none" }}>{KIND_ICON[it.kind]}</span>
+                <span style={{ flex: "none", display: "flex" }}><Icon name={KIND_ICON[it.kind]} /></span>
                 <span
                   style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={it.label}
@@ -134,7 +135,7 @@ export function TrashDialog({ onClose, onChanged, onRestored }: Props) {
                   onClick={() => (armed === it.id ? void purge([it.id]) : setArmed(it.id))}
                   title="行と退避ファイルを物理削除します（元に戻せません）。もう一度押すと実行。"
                 >
-                  {armed === it.id ? "⚠ 確定" : "完全に削除"}
+                  {armed === it.id ? <IconText icon="warn" gap={3}>確定</IconText> : "完全に削除"}
                 </button>
               </div>
             ))}
@@ -154,7 +155,7 @@ export function TrashDialog({ onClose, onChanged, onRestored }: Props) {
             onClick={() => (armed === "__all__" ? void purge(null) : setArmed("__all__"))}
             title="ゴミ箱の全項目と退避ファイルを物理削除します（元に戻せません）。もう一度押すと実行。"
           >
-            {armed === "__all__" ? "⚠ 元に戻せません — もう一度押すと実行" : "ゴミ箱を空にする..."}
+            {armed === "__all__" ? <IconText icon="warn" gap={4}>元に戻せません — もう一度押すと実行</IconText> : "ゴミ箱を空にする..."}
           </button>
           <span style={{ flex: 1 }} />
           <button style={ghostBtn} onClick={onClose}>

@@ -1,3 +1,4 @@
+import { Icon, IconText } from "./icons";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ComfyT2iForm } from "./ComfyT2iForm";
@@ -221,7 +222,7 @@ export function T2iSettingsDialog({ initialLabel, initialSpec, models, known = [
           )}
           {onOpenSetup && (
             <button style={linkBtn} onClick={onOpenSetup}>
-              ⚙ モデルの取得・管理（セットアップ）…
+              <IconText icon="program">モデルの取得・管理（セットアップ）…</IconText>
             </button>
           )}
         </div>
@@ -352,13 +353,13 @@ export function T2iSettingsDialog({ initialLabel, initialSpec, models, known = [
         {/* v1.5.13: 種別不一致の軽い警告（保存は妨げない＝目安）。 */}
         {loraMismatch && (
           <div style={{ ...note, color: "#d9a06a", marginBottom: 4 }}>
-            ⚠ LoRA「{loraName}」は{kindJp(loraKind!)}用ですが、モデルは{kindJp(modelFamily)}系です。
+            <Icon name="warn" style={{ marginRight: 4 }} />LoRA「{loraName}」は{kindJp(loraKind!)}用ですが、モデルは{kindJp(modelFamily)}系です。
             系統が違う LoRA は効かない／崩れることがあります。
           </div>
         )}
         {vaeOnFlux && (
           <div style={{ ...note, color: "#d9a06a", marginBottom: 4 }}>
-            ⚠ FLUX は内蔵 VAE を使うため、外部 VAE「{vae}」は無視されます。
+            <Icon name="warn" style={{ marginRight: 4 }} />FLUX は内蔵 VAE を使うため、外部 VAE「{vae}」は無視されます。
           </div>
         )}
 

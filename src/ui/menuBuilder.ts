@@ -357,7 +357,7 @@ export function buildNoteMenu(
   const rotations = [-90, -45, -30, -15, -10, -5, 5, 10, 15, 30, 45, 90];
   const rot = cur.rotation ?? 0;
   return [
-    { label: note?.file_ref ? "リンクテキスト" : "コメント", onClick: () => {}, disabled: true },
+    { label: note?.file_ref ? "リンクテキスト" : "コメント", onClick: () => {}, header: true },
     {
       label: "文字サイズ ...",
       hint: "本文（見出し行以外）のフォントサイズを選びます。",
@@ -507,7 +507,7 @@ export function buildObjectMenu(
   // Project object: navigate / rename / remove reference.
   if (obj?.project_ref) {
     return [
-      { label: `「${obj.label}」`, onClick: () => {}, disabled: true },
+      { label: `「${obj.label}」`, onClick: () => {}, header: true },
       { label: "開く（プロジェクトへ移動）", onClick: () => a.openObject(targetId) },
       // v1.8.8: フォルダ整理で移動・改名したプロジェクトへ繋ぎ直す（参照は絶対パス）。
       {
@@ -530,7 +530,7 @@ export function buildObjectMenu(
   // URL link object
   if (obj?.url_ref) {
     return [
-      { label: `「${obj.label}」`, onClick: () => {}, disabled: true },
+      { label: `「${obj.label}」`, onClick: () => {}, header: true },
       {
         label: "リンクを開く",
         onClick: () =>
@@ -563,7 +563,7 @@ export function buildObjectMenu(
   // v1.4 オートフロー: ドロップポイント（パイプラインのデータ入口）
   if (obj && obj.kind === "drop") {
     return [
-      { label: `📥「${obj.label}」`, onClick: () => {}, disabled: true },
+      { label: `「${obj.label}」`, onClick: () => {}, header: true },
       { label: "ファイルを選んで投入（→自動実行）...", onClick: () => a.feedDrop(targetId) },
       { label: "▶ 下流のフローを実行", onClick: () => a.runDrop(targetId) },
       { label: "つながりを選択", hint: "関係矢印でつながったカード全体を選択します（Alt+クリックと同じ）。", onClick: () => a.selectConnected(targetId) },
@@ -577,7 +577,7 @@ export function buildObjectMenu(
   // フィルタ判定より先に分岐する。
   if (obj && obj.kind === "launcher") {
     return [
-      { label: `🚀「${obj.label}」`, onClick: () => {}, disabled: true },
+      { label: `「${obj.label}」`, onClick: () => {}, header: true },
       { label: "▶ 起動", onClick: () => a.runLauncher(targetId) },
       { label: "つながりを選択", hint: "関係矢印でつながったカード全体を選択します（Alt+クリックと同じ）。", onClick: () => a.selectConnected(targetId) },
       {
@@ -629,7 +629,7 @@ export function buildObjectMenu(
       }
     })();
     return [
-      { label: `⚗「${obj.label}」`, onClick: () => {}, disabled: true },
+      { label: `「${obj.label}」`, onClick: () => {}, header: true },
       // v1.10: 音声カードは話しかけて発火する（▶実行の対象ではない）。
       ...(opKind !== "in" && opKind !== "voice"
         ? [{ label: "▶ フローを実行", onClick: () => a.runFlow(targetId) }]
@@ -637,7 +637,7 @@ export function buildObjectMenu(
       ...(opSched
         ? [
             {
-              label: opPaused ? "▶ 稼働を開始" : "⏸ 一時停止",
+              label: opPaused ? "稼働を開始" : "一時停止",
               hint: opPaused
                 ? "自動発火を開始します（タイマは今から間隔を数え、ウォッチャは今の状態を基準に監視します）。"
                 : "自動発火を止めます。フローの構成中の誤発火を防げます（手動の実行は可能なまま）。",
@@ -713,7 +713,7 @@ export function buildObjectMenu(
   // Folder link object (リンクフォルダ)
   if (obj?.folder_ref) {
     return [
-      { label: `「${obj.label}」`, onClick: () => {}, disabled: true },
+      { label: `「${obj.label}」`, onClick: () => {}, header: true },
       {
         label: "フォルダを開く",
         onClick: () =>
@@ -845,7 +845,7 @@ export function buildObjectMenu(
   // v1.3.4: 用語を実身/仮身に統一し、グループを区切り線で分ける。
   // 説明は label から外してツールチップ(hint)へ。compact() で空グループの線を畳む。
   return compact([
-    { label: `「${obj?.label ?? ""}」`, onClick: () => {}, disabled: true },
+    { label: `「${obj?.label ?? ""}」`, onClick: () => {}, header: true },
     // v1.3.9 ①: 閲覧をメニュー先頭に（＝ダブルクリックと同じ非破壊の覗き）。
     {
       label: "閲覧",
@@ -1027,7 +1027,7 @@ export function buildShapeMenu(
 ): MenuItem[] {
   const kindName = sh?.kind === "ellipse" ? "楕円" : sh?.kind === "arrow" ? "矢印" : "角丸四角";
   return [
-    { label: `図形「${sh?.label || kindName}」`, onClick: () => {}, disabled: true },
+    { label: `図形「${sh?.label || kindName}」`, onClick: () => {}, header: true },
     ...(hasUnselectedAbove
       ? [{ label: "上のカードをまとめて選択", onClick: () => a.shapeClickSelect(shapeId) }]
       : []),
@@ -1196,7 +1196,6 @@ function adjustSubmenu(a: MenuActions): MenuItem[] {
 function groupBySlash(
   entries: {
     name: string;
-    icon: string;
     hint?: string;
     pick: (name: string) => void;
     /** v1.5.12: 右クリック＝名前の編集メニュー（onAltClick に配線）。 */
@@ -1209,7 +1208,7 @@ function groupBySlash(
   for (const e of entries) {
     const i = e.name.indexOf("/");
     const item = (display: string): MenuItem => ({
-      label: `${e.icon} ${display}`,
+      label: display,
       hint: e.hint,
       onClick: () => e.pick(e.name),
       onAltClick: e.alt ? () => e.alt!(e.name) : undefined,
@@ -1224,7 +1223,8 @@ function groupBySlash(
     }
   }
   const folded: MenuItem[] = [...groups.entries()].map(([g, items]) => ({
-    label: `📁 ${g} ...`,
+    label: `${g} ...`,
+    icon: "folder",
     onClick: () => openSubmenu(items),
   }));
   return [...folded, ...flat];
@@ -1305,23 +1305,18 @@ export interface AutomationAddActions {
 //     オペレーション）ではなく「やりたいこと」。
 //   ・並びはデータの流れ（頼む → 集める → 加工する → 仕上げる → 流れを組む）。
 //   ・設定（検索エンジンの管理など）はカードの一覧に混ぜない（表示・設定へ）。
-//   ・openSubmenu はその場差し替えで戻る導線が無いので、各分類の先頭に「← 分類へ戻る」を置く。
+//   ・2026-12: 「← 戻る」と先頭の小見出しは App 側（メニューの履歴）が全サブメニューに
+//     自動で付ける（戻るは最下段）。ここでは書かない。
+//   ・アイコンは分類（この関数の戻り値の8項目）にだけ付ける。中のカード項目には付けない。
 // 項目の addFilter / addLauncher の引数は従来のまま（置かれるカードは変わらない）。
 export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddActions): MenuItem[] {
-  const back: MenuItem = {
-    label: "← 分類へ戻る",
-    onClick: () => a.openSubmenu(buildAutomationAddSub(ctx, a)),
-  };
-  // 分類を開く。中の入れ子（PDF のテンプレート・マイクの選択）からも同じ分類へ戻れるよう、
-  // 入れ子は nested() で開く。
-  const open = (items: MenuItem[]) => a.openSubmenu([back, DIV, ...items]);
-  const nested = (parent: () => MenuItem[], items: MenuItem[]) =>
-    a.openSubmenu([{ label: "← 戻る", onClick: () => open(parent()) }, DIV, ...items]);
+  const open = (items: MenuItem[]) => a.openSubmenu(items);
+  const nested = (_parent: () => MenuItem[], items: MenuItem[]) => a.openSubmenu(items);
 
   // ── AI に頼む ──
   const askAi = (): MenuItem[] => [
     {
-      label: "🤖 エージェント（声で壁打ち・調べる・カードにまとめる）...",
+      label: "エージェント（声で壁打ち・調べる・カードにまとめる）...",
       hint: "話しかけると AI がすぐ返す壁打ちの相手です。必要なら手元の資料やウェブを調べ、会話のまとめをカードにして次のフローやコンストラクタへ渡せます。",
       onClick: () => a.addFilter("agent"),
     },
@@ -1367,14 +1362,14 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
     DIV,
     // V1.13 P1 RAG（docs/V1.13_エージェントカード計画.md §5）
     {
-      label: "📚 文書の索引（フォルダ→索引）...",
+      label: "文書の索引（フォルダ→索引）...",
       hint:
         "フォルダの文書（md / txt / PDF / Word など・下の階層まで）や、つないだカードを切り分けて埋め込み、索引にします。" +
         "変わった文書だけ作り直します。埋め込みモデルは Ollama の bge-m3 が既定（`ollama pull bge-m3`）。",
       onClick: () => a.addFilter("rag_index"),
     },
     {
-      label: "🔎 文書検索（問い→近い箇所）...",
+      label: "文書検索（問い→近い箇所）...",
       hint:
         "問いに近い箇所を索引から上位いくつか、出典つきで取り出します。索引カードをつなぐとその索引を使います。" +
         "結果を AI カードにつなげば「手元の資料に基づいて答える」流れになります。",
@@ -1463,7 +1458,7 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
           media,
           ctx.audioDevices.length
             ? ctx.audioDevices.map((d) => ({
-                label: `🎙 ${d}`,
+                label: d,
                 onClick: () => a.addFilter(`mic_record:${d}`),
               }))
             : [
@@ -1592,18 +1587,16 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
   const mine = (): MenuItem[] => [
     ...(hasCards
       ? [
-          { label: "── 登録したカード ──", hint: editHint, onClick: () => {}, disabled: true },
+          { label: "登録したカード", hint: editHint, onClick: () => {}, header: true },
           ...groupBySlash(
             [
               ...ctx.launcherLibrary.map((name) => ({
                 name,
-                icon: "🚀",
                 pick: (n: string) => a.addLibraryLauncher(n),
                 alt: a.manage ? (n: string) => a.manage!.libAlt("launcher", n) : undefined,
               })),
               ...ctx.library.map((name) => ({
                 name,
-                icon: "⚗",
                 pick: (n: string) => a.addLibraryFilter(n),
                 alt: a.manage ? (n: string) => a.manage!.libAlt("filter", n) : undefined,
               })),
@@ -1615,11 +1608,11 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
     // ── モジュール（v1.5.8 WS-M M2・§10.1）──
     ...(hasModules
       ? [
-          { label: "── モジュール ──", hint: editHint, onClick: () => {}, disabled: true },
+          ...(hasCards ? [DIV] : []),
+          { label: "モジュール", hint: editHint, onClick: () => {}, header: true },
           ...groupBySlash(
             ctx.moduleLibrary.map((name) => ({
               name,
-              icon: "📦",
               hint: "モジュール（カード・矢印・データ同梱）をこの場所にロック済み図形ごと展開します。展開後のカードは普通のカードと同等です（透過＝インライン展開）。",
               pick: (n: string) => a.addLibraryModule(n),
               alt: a.manage ? (n: string) => a.manage!.libAlt("module", n) : undefined,
@@ -1639,7 +1632,8 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
         ]
       : []),
     // v1.5.6 WS-M M1（§9.1 手動設置）: 先に入口・出口を置いて中を組む。
-    { label: "── モジュールの口 ──", onClick: () => {}, disabled: true },
+    DIV,
+    { label: "モジュールの口", onClick: () => {}, header: true },
     {
       label: "IN（モジュールの入口）",
       hint: "データの入口カード。外から来るフロー矢印をここに受け、中のフィルタへ流します（素通し）。モジュールの差し替え可能な口になります。",
@@ -1659,17 +1653,17 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
             onClick: () =>
               nested(mine, [
                 ...ctx.launcherLibrary.map((name) => ({
-                  label: `🚀 ${name} を削除`,
+                  label: `${name} を削除`,
                   danger: true,
                   onClick: () => a.manage!.deleteLauncher(name),
                 })),
                 ...ctx.library.map((name) => ({
-                  label: `⚗ ${name} を削除`,
+                  label: `${name} を削除`,
                   danger: true,
                   onClick: () => a.manage!.deleteFilter(name),
                 })),
                 ...ctx.moduleLibrary.map((name) => ({
-                  label: `📦 ${name} を削除`,
+                  label: `${name} を削除`,
                   danger: true,
                   onClick: () => a.manage!.deleteModule(name),
                 })),
@@ -1681,42 +1675,50 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
 
   return [
     {
-      label: "🤖 AI に頼む ...",
+      label: "AI に頼む ...",
+      icon: "agent",
       hint: "エージェント・AI との対話・AI による変換・依頼からフローを組むコンストラクタ。",
       onClick: () => open(askAi()),
     },
     {
-      label: "🔎 調べる・集める ...",
+      label: "調べる・集める ...",
+      icon: "search",
       hint: "Web 検索・ページやフィードの取得・手元の文書の索引と検索。",
       onClick: () => open(gather()),
     },
     {
-      label: "📝 文章を加工する ...",
+      label: "文章を加工する ...",
+      icon: "text",
       hint: "行の抽出・置換・並べ替え・連結・差分・文字コード変換・PDF 組版など。",
       onClick: () => open(text()),
     },
     {
-      label: "🖼 画像・3D を作る ...",
+      label: "画像・3D を作る ...",
+      icon: "image",
       hint: "画像生成・3D 生成・画像のリサイズと形式変換。",
       onClick: () => open(image()),
     },
     {
-      label: "🎙 音声・動画 ...",
+      label: "音声・動画 ...",
+      icon: "mic",
       hint: "録音・文字起こし・読み上げ・クリップ・ノーマライズ。",
       onClick: () => open(media()),
     },
     {
-      label: "🔀 流れを組む ...",
+      label: "流れを組む ...",
+      icon: "flow",
       hint: "途中の制御（セレクタ・記録・問い合わせ・反復）と、フローを起動するきっかけ（トリガ・タイマ・ウォッチャ・音声）。",
       onClick: () => open(control()),
     },
     {
-      label: "⚙ プログラムを動かす ...",
+      label: "プログラムを動かす ...",
+      icon: "program",
       hint: "外部プログラム・コマンドプロンプト / PowerShell・アプリの起動・フォルダの新規ファイルの登録。",
       onClick: () => open(programs()),
     },
     {
-      label: "📦 自分の部品 ...",
+      label: "自分の部品 ...",
+      icon: "parts",
       hint: "ライブラリに登録したカードとモジュール、モジュールの入口・出口（IN / OUT）。",
       onClick: () => open(mine()),
     },
@@ -1742,14 +1744,14 @@ export function buildCanvasMenu(
     const cur = libCat(name);
     const cats = [...new Set(allNames.map(libCat).filter((c) => c && c !== cur))];
     a.openSubmenu([
-      { label: name, onClick: () => {}, disabled: true },
+      { label: name, onClick: () => {}, header: true },
       {
         label: "名前を編集 ...",
         hint: "登録名を変更します。「カテゴリ/名前」の形にするとメニューがカテゴリに畳まれます（配置・展開済みのカードには影響しません）。",
         onClick: () => a.renameLibrary(kind, name),
       },
       ...cats.map((c) => ({
-        label: `📁 ${c} へ移動`,
+        label: `${c} へ移動`,
         onClick: () => a.moveLibraryCategory(kind, name, c),
       })),
       ...(cur
@@ -1953,14 +1955,8 @@ export function buildCanvasMenu(
         }]
       : []),
     DIV,
-    // V1.13 P2（docs/V1.13_エージェントカード計画.md §4.1）: 気づけることが本題なのでいちばん上。
-    {
-      label: "🤖 エージェントを置く...",
-      hint:
-        "声で壁打ちできるカードを置きます。話しかけると AI がすぐ返し、必要なら手元の資料やウェブを調べます。" +
-        "会話のまとめや返事の切り出しをカードにして、次のフローやコンストラクタへ渡せます。",
-      onClick: () => a.addFilter("agent", pos.canvasX, pos.canvasY),
-    },
+    // 2026-12 アイコン統一: トップの「エージェントを置く」は廃止（カードを置く → AI に頼む にある・
+    // トップは操作の一覧なのでアイコンも付けない）。
     // ── 作成・配置系（よく使う。トップに残す）──
     {
       label: "クリップボードから貼り付け",
@@ -2057,7 +2053,7 @@ export function buildCanvasMenu(
       // v1.8.8: プロジェクトフォルダ直下のフォルダ（内包プロジェクト・普通のフォルダ）を
       // 一覧から選んでリンクカードを置く。フォルダ選択ダイアログを経ずに済む。
       label: "内包フォルダへのリンク ...",
-      hint: "このプロジェクトのフォルダ直下にあるフォルダ（内包プロジェクト🗂・普通のフォルダ📁）の一覧から選び、リンクカードをこの場所に置きます。✓ は既にリンクカードがあるもの。未配置が2件以上あれば、まとめて配置もできます。",
+      hint: "このプロジェクトのフォルダ直下にあるフォルダ（内包プロジェクトと普通のフォルダ）の一覧から選び、リンクカードをこの場所に置きます。✓ は既にリンクカードがあるもの。未配置が2件以上あれば、まとめて配置もできます。",
       onClick: () => a.linkInnerFolders(pos.canvasX, pos.canvasY),
     },
     {

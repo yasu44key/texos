@@ -1,3 +1,4 @@
+import { Icon } from "./icons";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -379,7 +380,7 @@ export function FilterDialog({ initialLabel, initialSpec, onSave, onCancel, proj
               )}
             {/* 既知ヘルパーなら入手案内を一行添える（軽量導入支援） */}
             {resolved === null && installHint && (
-              <span style={{ flexBasis: "100%", color: "#d8b87f" }}>💡 {installHint}</span>
+              <span style={{ flexBasis: "100%", color: "#d8b87f" }}><Icon name="hint" style={{ marginRight: 4 }} />{installHint}</span>
             )}
           </div>
         )}

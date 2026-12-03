@@ -1,3 +1,4 @@
+import { Icon, IconText } from "../ui/icons";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -338,7 +339,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
         }}
       >
         <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          🤖 {label}
+          <IconText icon="agent">{label}</IconText>
         </span>
         <button onClick={clear} title="会話をリセット" style={hdrBtn()}>
           履歴消去
@@ -363,10 +364,14 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
             textOverflow: "ellipsis",
           }}
         >
-          📎 資料:{" "}
-          {contextLabels
-            .map((c) => `${c.kind === "image" ? "🖼" : c.kind === "text" ? "📄" : "❔"}${c.label}`)
-            .join(" → ")}
+          <Icon name="paperclip" style={{ marginRight: 4 }} />資料:{" "}
+          {contextLabels.map((c, i) => (
+            <span key={i}>
+              {i > 0 && " → "}
+              <Icon name={c.kind === "image" ? "image" : c.kind === "text" ? "text" : "help"} size={12} style={{ marginRight: 2 }} />
+              {c.label}
+            </span>
+          ))}
         </div>
       )}
 
@@ -381,7 +386,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
       {ollama === "setup" && (
         <div style={{ flex: 1, overflowY: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 12, justifyContent: "center" }}>
           <div style={{ fontSize: 13, color: "var(--panel-text, #d6e8dd)", lineHeight: 1.6 }}>
-            🦙 ローカルAI「Ollama」が見つかりません。
+            <IconText icon="llama">ローカルAI「Ollama」が見つかりません。</IconText>
             <br />
             {setupInfo.installed
               ? "インストール済みですが、サーバが起動していないようです。"
@@ -470,7 +475,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
             }
             style={{ ...hdrBtn(), opacity: selected.size === 0 ? 0.45 : 1, cursor: selected.size ? "pointer" : "default" }}
           >
-            📝 書き出し{selected.size > 0 ? `（${selected.size}）` : ""}
+            <IconText icon="note" gap={4}>書き出し{selected.size > 0 ? `（${selected.size}）` : ""}</IconText>
           </button>
         </div>
       )}
@@ -606,7 +611,7 @@ function ThinkingBox({
         }}
       >
         <span>{open ? "▼" : "▶"}</span>
-        <span>💭 思考{live ? "中…" : ""}</span>
+        <IconText icon="thought" gap={4}>思考{live ? "中…" : ""}</IconText>
         {!open && (
           <span
             style={{

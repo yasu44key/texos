@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { panelMouseDown } from "./panelResize";
@@ -114,7 +115,7 @@ export function T2iPanel({ objId, label, top, filterRef, onClose, onRun, onSaved
         }}
       >
         <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          🎨 {label}
+          <IconText icon="palette">{label}</IconText>
         </span>
         <button onClick={() => void close()} title="閉じる（編集は保存されます）" style={hdrBtn}>
           ✕

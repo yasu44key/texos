@@ -1,3 +1,4 @@
+import { IconText } from "./icons";
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -379,7 +380,7 @@ export const BUILTIN_SCHEMAS: Record<string, BuiltinSchema> = {
   },
   rag_index: {
     // V1.13 P1 RAG（docs/V1.13_エージェントカード計画.md §5）: 文書 → 切り分け → 埋め込み → 索引。
-    title: "📚 文書の索引（rag_index）",
+    title: "文書の索引（rag_index）",
     // PDF・Word のカードもつなげるように全部受ける（文書でないものは索引側で読み飛ばす）。
     fixed: { accept_mime: "*/*" },
     fields: [
@@ -441,11 +442,11 @@ export const BUILTIN_SCHEMAS: Record<string, BuiltinSchema> = {
         hint: "長くすると文脈が多く入り、短くすると狙いが鋭くなります。変えると索引は全部作り直します。",
       },
     ],
-    note: "文書を段落と文の切れ目で切り分けて埋め込み、索引にします。2回目からは変わった文書だけ作り直し、消えた文書は索引からも消します。出力は索引レポート（Markdown）で、これを 🔎 文書検索カードにつなぐと「この索引から探す」になります。",
+    note: "文書を段落と文の切れ目で切り分けて埋め込み、索引にします。2回目からは変わった文書だけ作り直し、消えた文書は索引からも消します。出力は索引レポート（Markdown）で、これを文書検索カードにつなぐと「この索引から探す」になります。",
   },
   rag_search: {
     // V1.13 P1 RAG: 問い → 埋め込み → 近いチャンクの上位 k 件（出典つき Markdown）。
-    title: "🔎 文書検索（rag_search）",
+    title: "文書検索（rag_search）",
     fixed: { accept_mime: "text/*" },
     fields: [
       {
@@ -1391,7 +1392,7 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
               title="応答 AI（サーバー・モデル・思考・温度）を AI カードと同じ画面で設定します。この画面の変更は保存されません"
               onClick={onOpenAi}
             >
-              🤖 応答 AI の設定…
+              <IconText icon="agent">応答 AI の設定…</IconText>
             </button>
           )}
           {/* v1.4.29 ⑤+: フォーム⇄JSON の切替。JSON は機微な設定（フォーム外のキー）用。 */}

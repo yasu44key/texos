@@ -144,8 +144,8 @@ export function InlineTextEditor({
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {readOnly
-            ? `👁 閲覧（読み取り専用）${encoding && encoding !== "UTF-8" ? ` ・ ${encoding} 推定` : ""}`
-            : `✎ ${fileName}${dirty ? " *" : ""}`}
+            ? `閲覧（読み取り専用）${encoding && encoding !== "UTF-8" ? ` ・ ${encoding} 推定` : ""}`
+            : `${fileName}${dirty ? " *" : ""}`}
         </span>
         <div style={{ display: "flex", gap: 6 }}>
           {readOnly ? (

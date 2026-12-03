@@ -10,7 +10,7 @@ import { ObjectCard, CARD_W, CARD_H } from "./objects/ObjectCard";
 import { AGENT_PANEL_W } from "./objects/AgentPanel";
 import { NoteCard } from "./objects/NoteCard";
 import { ShapeCard, type ShapeInfo } from "./objects/ShapeCard";
-import { ContextMenu, type MenuItem } from "./ui/ContextMenu";
+import { ContextMenu, menuSig, menuTitle, withMenuChrome, type MenuItem, type MenuState } from "./ui/ContextMenu";
 import { PromptDialog } from "./ui/PromptDialog";
 import { FilterDialog } from "./ui/FilterDialog";
 import { BuiltinFilterDialog, hasBuiltinSchema } from "./ui/BuiltinFilterDialog";
@@ -102,6 +102,7 @@ import {
   buildShapeMenu,
   type MenuActions,
 } from "./ui/menuBuilder";
+import { IconText } from "./ui/icons";
 import "./App.css";
 
 interface CommitAllWarning {
@@ -195,7 +196,36 @@ function App() {
   const [newNoteId, setNewNoteId] = useState<string | null>(null);
   const [relations, setRelations] = useState<RelationInfo[]>([]);
   const [linkDrag, setLinkDrag] = useState<LinkDrag | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  // 2026-12 メニュー統一: サブメニューの履歴（trail）を App で持ち、どのサブメニューにも
+  // 先頭の小見出し（開いた項目名）と最下段の「← 戻る」を自動で付ける。ビルダー側は
+  // 従来どおり setMenu / openSubmenu を呼ぶだけ（直前に項目を選んだ同位置の setMenu＝サブメニュー）。
+  const [menu, setMenuState] = useState<MenuState | null>(null);
+  const menuRef = useRef<MenuState | null>(null);
+  menuRef.current = menu;
+  const menuPickRef = useRef<{ parent: MenuState; item: MenuItem; at: number } | null>(null);
+  const setMenu = useCallback((m: { x: number; y: number; items: MenuItem[] } | null) => {
+    if (!m) {
+      setMenuState(null);
+      return;
+    }
+    const p = menuPickRef.current;
+    menuPickRef.current = null;
+    if (p && Date.now() - p.at < 1500 && p.parent.x === m.x && p.parent.y === m.y) {
+      // 同じメニューの開き直し（✓ の付け替えなど）は階層を増やさない。
+      if (p.item.keepOpen || menuSig(m.items) === menuSig(p.parent.items)) {
+        setMenuState({ ...p.parent, items: m.items });
+        return;
+      }
+      setMenuState({
+        ...m,
+        title: menuTitle(p.item.label),
+        icon: p.item.icon,
+        trail: [...p.parent.trail, { items: p.parent.items, title: p.parent.title, icon: p.parent.icon }],
+      });
+      return;
+    }
+    setMenuState({ ...m, trail: [] });
+  }, []);
   const [prompt, setPrompt] = useState<{
     title: string;
     initial: string;
@@ -1005,7 +1035,7 @@ function App() {
         redrawArrowsForRef.current(new Map([[id, { x: prev.pos_x, y: prev.pos_y }]]));
         setConfirm({
           title: "モジュールがロックされています",
-          message: `このカードは 🔒「${viol.label || "図形"}」のメンバーです。外へ出すには、図形メニューの「メンバーをロック」を解除してください。`,
+          message: `このカードは「${viol.label || "図形"}」のメンバーです。外へ出すには、図形メニューの「メンバーをロック」を解除してください。`,
           okLabel: "OK",
           onConfirm: () => setConfirm(null),
         });
@@ -1017,7 +1047,7 @@ function App() {
         void addShapeMember(entry.id, id);
         setConfirm({
           title: "ロック中のモジュールに追加されました",
-          message: `カードは 🔒「${entry.label || "図形"}」のメンバーになりました（ロック解除するまで外へ出せません・削除もできません）。`,
+          message: `カードは「${entry.label || "図形"}」のメンバーになりました（ロック解除するまで外へ出せません・削除もできません）。`,
           okLabel: "OK",
           onConfirm: () => setConfirm(null),
         });
@@ -1157,7 +1187,7 @@ function App() {
             x: cx,
             y: cy,
             items: [
-              { label: "ここに作って矢印で繋ぐ", onClick: () => {}, disabled: true },
+              { label: "ここに作って矢印で繋ぐ", onClick: () => {}, header: true },
               { label: "クリップボードから貼り付け", onClick: () => la.paste(cp.x, cp.y, fromId) },
               { label: "ファイルを配置...", onClick: () => la.file(cp.x, cp.y, fromId) },
               { label: "コメントを追加...", onClick: () => la.note(cp.x, cp.y, fromId) },
@@ -1250,7 +1280,7 @@ function App() {
         items: [
           reverseItem,
           { label: "", onClick: () => {}, divider: true },
-          { label: "フロー矢印の通過条件", onClick: () => {}, disabled: true },
+          { label: "フロー矢印の通過条件", onClick: () => {}, header: true },
           { label: check(when === "always", "常に（既定）"), onClick: () => setAttrs({ when: "always" }) },
           {
             label: check(when === "success", "成功したときだけ"),
@@ -1263,7 +1293,7 @@ function App() {
             onClick: () => setAttrs({ when: "failure" }),
           },
           { label: "", onClick: () => {}, divider: true },
-          { label: "運ぶもの", onClick: () => {}, disabled: true },
+          { label: "運ぶもの", onClick: () => {}, header: true },
           {
             label: check(carry === "", "既定（成功=出力／失敗=エラーメッセージ）"),
             onClick: () => setAttrs({ carry: "" }),
@@ -1281,7 +1311,7 @@ function App() {
             onClick: () => setAttrs({ carry: "none" }),
           },
           { label: "", onClick: () => {}, divider: true },
-          { label: "この矢印が運ぶもの（役割）", onClick: () => {}, disabled: true },
+          { label: "この矢印が運ぶもの（役割）", onClick: () => {}, header: true },
           {
             label: check(role === "", "入力（既定）"),
             onClick: () => setAttrs({ role: "" }),
@@ -1518,7 +1548,7 @@ function App() {
         setBuiltinDlg({
           id: null,
           builtin,
-          label: builtin === "rag_index" ? "📚 索引" : "🔎 文書検索",
+          label: builtin === "rag_index" ? "文書の索引" : "文書検索",
           spec: JSON.stringify({ builtin }),
           create: { x: canvasX, y: canvasY, linkFrom },
         });
@@ -2731,10 +2761,10 @@ function App() {
       const reloadAll = () =>
         Promise.all([reloadFilterLibrary(), reloadLauncherLibrary(), reloadModuleLibrary()]);
       const build = (): MenuItem[] => {
-        const item = (kind: string, icon: string, e: Entry): MenuItem => ({
+        const item = (kind: string, e: Entry): MenuItem => ({
           label: done.has(`${kind}:${e.name}`)
-            ? `✓ ${icon} ${e.name}（取り込み済み）`
-            : `　${icon} ${e.name}${e.exists ? "（同名を上書き）" : ""}`,
+            ? `✓ ${e.name}（取り込み済み）`
+            : `　${e.name}${e.exists ? "（同名を上書き）" : ""}`,
           keepOpen: true,
           onClick: async () => {
             await importOne(kind, e.name);
@@ -2742,17 +2772,17 @@ function App() {
             openSubmenu(build());
           },
         });
-        const section = (title: string, kind: string, icon: string, entries: Entry[]): MenuItem[] =>
+        const section = (title: string, kind: string, entries: Entry[]): MenuItem[] =>
           entries.length
             ? [
-                { label: `── ${title} ──`, onClick: () => {}, disabled: true },
-                ...entries.map((e) => item(kind, icon, e)),
+                { label: title, onClick: () => {}, header: true },
+                ...entries.map((e) => item(kind, e)),
               ]
             : [];
         return [
-          ...section("フィルタ", "filter", "⚗", list.filters),
-          ...section("ランチャー", "launcher", "🚀", list.launchers),
-          ...section("モジュール", "module", "📦", list.modules),
+          ...section("フィルタ", "filter", list.filters),
+          ...section("ランチャー", "launcher", list.launchers),
+          ...section("モジュール", "module", list.modules),
           { divider: true, label: "", onClick: () => {} },
           {
             label: `すべて取り込み（${total}件）`,
@@ -2887,7 +2917,7 @@ function App() {
       if (lockShape) {
         setConfirm({
           title: "モジュールがロックされています",
-          message: `このカードは 🔒「${lockShape.label || "図形"}」のメンバーです。削除するには、先に図形メニューの「メンバーをロック」を解除してください。`,
+          message: `このカードは「${lockShape.label || "図形"}」のメンバーです。削除するには、先に図形メニューの「メンバーをロック」を解除してください。`,
           okLabel: "OK",
           onConfirm: () => setConfirm(null),
         });
@@ -3846,7 +3876,7 @@ function App() {
       const example = "label" in lockedHit ? lockedHit.label : lockedHit.text;
       setConfirm({
         title: "モジュールがロックされています",
-        message: `選択の中に 🔒「${lockShape?.label || "図形"}」のメンバー（例: ${example}）が含まれています。削除するには先にロックを解除してください（削除は行いませんでした）。`,
+        message: `選択の中に「${lockShape?.label || "図形"}」のメンバー（例: ${example}）が含まれています。削除するには先にロックを解除してください（削除は行いませんでした）。`,
         okLabel: "OK",
         onConfirm: () => setConfirm(null),
       });
@@ -4428,7 +4458,7 @@ function App() {
         redrawArrowsFor(back);
         setConfirm({
           title: "モジュールがロックされています",
-          message: `選択の中に 🔒「${vShape?.label || "図形"}」のメンバーが含まれています。外へ出すにはロックを解除してください（移動は取り消しました）。`,
+          message: `選択の中に「${vShape?.label || "図形"}」のメンバーが含まれています。外へ出すにはロックを解除してください（移動は取り消しました）。`,
           okLabel: "OK",
           onConfirm: () => setConfirm(null),
         });
@@ -4467,7 +4497,7 @@ function App() {
         if (enteredShape) {
           setConfirm({
             title: "ロック中のモジュールに追加されました",
-            message: `${enteredCount} 枚のカードが 🔒「${enteredShape.label || "図形"}」のメンバーになりました（ロック解除するまで外へ出せません・削除もできません）。`,
+            message: `${enteredCount} 枚のカードが「${enteredShape.label || "図形"}」のメンバーになりました（ロック解除するまで外へ出せません・削除もできません）。`,
             okLabel: "OK",
             onConfirm: () => setConfirm(null),
           });
@@ -5012,7 +5042,7 @@ function App() {
         if (outside.length) {
           setConfirm({
             title: "メンバーが図形の外になります",
-            message: `${outside.length} 枚のメンバーが 🔒「${s.label || "図形"}」の見た目の外になります（例: ${outside[0].label}）。所属は維持され、ロックの保護（移動・削除の禁止）も続きます。図形右クリック「メンバーを選択」でいつでも回収できます。`,
+            message: `${outside.length} 枚のメンバーが「${s.label || "図形"}」の見た目の外になります（例: ${outside[0].label}）。所属は維持され、ロックの保護（移動・削除の禁止）も続きます。図形右クリック「メンバーを選択」でいつでも回収できます。`,
             okLabel: "OK",
             onConfirm: () => setConfirm(null),
           });
@@ -5869,7 +5899,7 @@ function App() {
         redrawArrowsForRef.current(new Map([[id, { x: prev.pos_x, y: prev.pos_y }]]));
         setConfirm({
           title: "モジュールがロックされています",
-          message: `このコメントは 🔒「${viol.label || "図形"}」のメンバーです。外へ出すには、図形メニューの「メンバーをロック」を解除してください。`,
+          message: `このコメントは「${viol.label || "図形"}」のメンバーです。外へ出すには、図形メニューの「メンバーをロック」を解除してください。`,
           okLabel: "OK",
           onConfirm: () => setConfirm(null),
         });
@@ -6086,7 +6116,7 @@ function App() {
     if (lockShape) {
       setConfirm({
         title: "モジュールがロックされています",
-        message: `このコメントは 🔒「${lockShape.label || "図形"}」のメンバーです。削除するには、先に図形メニューの「メンバーをロック」を解除してください。`,
+        message: `このコメントは「${lockShape.label || "図形"}」のメンバーです。削除するには、先に図形メニューの「メンバーをロック」を解除してください。`,
         okLabel: "OK",
         onConfirm: () => setConfirm(null),
       });
@@ -6205,7 +6235,7 @@ function App() {
             ...recents
               .filter((r) => r.path !== curPath)
               .map((r) => ({
-                label: `📁 ${r.name}`,
+                label: r.name,
                 hint: r.path,
                 onClick: () => void linkProjectByPath(r.path, x, y),
               })),
@@ -6236,7 +6266,7 @@ function App() {
                     ]
                   : []),
                 ...list.map((f) => ({
-                  label: `${f.linked ? "✓ " : "　"}${f.is_project ? "🗂" : "📁"} ${f.name}${f.is_project ? "（プロジェクト）" : ""}`,
+                  label: `${f.linked ? "✓ " : "　"}${f.name}${f.is_project ? "（プロジェクト）" : ""}`,
                   hint: `${f.path}${f.linked ? "\n（既にこのキャンバスにリンクカードがあります。選ぶともう1枚置きます）" : ""}`,
                   onClick: () => void placeInnerFolders([f.path], x, y),
                 })),
@@ -6357,7 +6387,7 @@ function App() {
             ...recents
               .filter((r) => r.path !== curPath)
               .map((r) => ({
-                label: `📁 ${r.name}`,
+                label: r.name,
                 hint: r.path,
                 onClick: () => handleSendSelectionToProject(mode, r.path, r.name),
               })),
@@ -6917,7 +6947,7 @@ function App() {
               x: e.clientX,
               y: e.clientY,
               items: [
-                { label: `「${project.name}」`, onClick: () => {}, disabled: true },
+                { label: `「${project.name}」`, onClick: () => {}, header: true },
                 {
                   label: "このプロジェクトをフォルダで開く",
                   onClick: () =>
@@ -6945,7 +6975,7 @@ function App() {
             cursor: "pointer",
           }}
         >
-          📁 {project.name}
+          <IconText icon="folder">{project.name}</IconText>
         </div>
       )}
 
@@ -7018,8 +7048,17 @@ function App() {
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={menu.items}
+          items={withMenuChrome(menu, () =>
+            setMenuState((cur) => {
+              if (!cur || cur.trail.length === 0) return cur;
+              const up = cur.trail[cur.trail.length - 1];
+              return { x: cur.x, y: cur.y, items: up.items, title: up.title, icon: up.icon, trail: cur.trail.slice(0, -1) };
+            })
+          )}
           showHints={showMenuHints}
+          onPick={(item) => {
+            if (menuRef.current) menuPickRef.current = { parent: menuRef.current, item, at: Date.now() };
+          }}
           onClose={() => setMenu(null)}
         />
       )}

@@ -1,3 +1,4 @@
+import { IconText } from "./icons";
 // v1.4.12: キーボードショートカットのチートシート・オーバーレイ。
 // `?`(Shift+/) / F1 で開閉、Esc・枠外クリック・× で閉じる（App 側で制御）。
 // 設定ダイアログと同じく暗色固定（リファレンス用パネル）。
@@ -130,7 +131,7 @@ export function ShortcutHelp({ onClose }: { onClose: () => void }) {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
-          <span style={{ fontSize: 15 }}>⌨ キーボードショートカット</span>
+          <span style={{ fontSize: 15 }}><IconText icon="keyboard" gap={6}>キーボードショートカット</IconText></span>
           <span style={{ display: "flex", alignItems: "center", gap: 8, color: "#8a93a8", fontSize: 12 }}>
             <span>
               <kbd

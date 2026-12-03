@@ -1,3 +1,4 @@
+import { Icon, IconText, type IconName } from "../ui/icons";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -37,19 +38,28 @@ const ROLE_STYLE: Record<string, React.CSSProperties> = {
 
 // おしゃべりの状態の1行（agent.rs vad_state）。
 const VAD_LABEL: Record<string, string> = {
-  preparing: "⏳ 聞き取りの準備中…（初回はモデルの読み込みに少しかかります）",
-  listening: "👂 聞いています — 話し終えて少し黙ると頼みます",
-  speech: "● 話しています…",
-  transcribing: "✍ 文字にしています…",
-  speaking: "🔊 返事を読み上げ中（話しかけると止まります）",
-  paused: "⏸ マイクを譲っています",
+  preparing: "聞き取りの準備中…（初回はモデルの読み込みに少しかかります）",
+  listening: "聞いています — 話し終えて少し黙ると頼みます",
+  speech: "話しています…",
+  transcribing: "文字にしています…",
+  speaking: "返事を読み上げ中（話しかけると止まります）",
+  paused: "マイクを譲っています",
 };
 const VAD_SHORT: Record<string, string> = {
-  preparing: "⏳ 準備中",
-  listening: "👂 聞いています",
-  speech: "● 話しています",
-  transcribing: "✍ 文字にしています",
-  speaking: "🔊 読み上げ中",
+  preparing: "準備中",
+  listening: "聞いています",
+  speech: "話しています",
+  transcribing: "文字にしています",
+  speaking: "読み上げ中",
+};
+// 2026-12 アイコン統一: 状態の印は線画アイコンで（文言には絵文字を入れない）。
+const VAD_ICON: Record<string, IconName> = {
+  preparing: "wait",
+  listening: "ear",
+  speech: "mic",
+  transcribing: "write",
+  speaking: "speaker",
+  paused: "pause",
 };
 const VAD_COLOR: Record<string, string> = {
   preparing: "#8a8a8a",
@@ -243,7 +253,7 @@ export function AgentBadge({ id, top }: { id: string; top: number }) {
         pointerEvents: "none",
       }}
     >
-      {status ? `🤖 ${status}` : VAD_SHORT[vad] ?? "👂 聞いています"}
+      <IconText icon={status ? "agent" : VAD_ICON[vad] ?? "ear"}>{status || (VAD_SHORT[vad] ?? "聞いています")}</IconText>
     </div>
   );
 }
@@ -478,7 +488,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
     >
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
         <span style={{ flex: 1, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          🤖 {label}
+          <IconText icon="agent">{label}</IconText>
         </span>
         <button
           title={
@@ -498,7 +508,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
             whiteSpace: "nowrap",
           }}
         >
-          🌐 ウェブ {web ? "入" : "切"}
+          <IconText icon="globe" gap={4}>ウェブ {web ? "入" : "切"}</IconText>
         </button>
         <button
           title="パネルを閉じます（聞き取り中なら、閉じても聞き続けます）"
@@ -524,7 +534,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
         {lines.length === 0 && !busy && (
           <div style={{ color: "var(--panel-muted)" }}>
             壁打ちの相手です。考えていることを話してください — カードの構成や進め方を一緒に固めます。
-            必要なら手元の資料{web ? "やウェブ" : ""}を調べます。まとまったら「📝 まとめてカードに」で次へ渡せます。
+            必要なら手元の資料{web ? "やウェブ" : ""}を調べます。まとまったら「まとめてカードに」で次へ渡せます。
           </div>
         )}
         {lines.map((l, i) =>
@@ -539,12 +549,12 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
                 onClick={(e) => void clip(l.text, e.currentTarget.previousElementSibling)}
                 style={linkBtn()}
               >
-                📎 カードにする
+                <IconText icon="paperclip" gap={3}>カードにする</IconText>
               </button>
             </div>
           ) : (
             <div key={i} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", ...(ROLE_STYLE[l.role] ?? ROLE_STYLE.tool) }}>
-              {l.role === "error" ? `⚠ ${l.text}` : <ToolLine text={l.text} />}
+              {l.role === "error" ? <><Icon name="warn" style={{ marginRight: 4 }} />{l.text}</> : <ToolLine text={l.text} />}
             </div>
           )
         )}
@@ -553,7 +563,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
             <MiniMd text={writing} />
           </div>
         )}
-        {busy && !writing && <div style={{ color: "var(--panel-muted)", fontStyle: "italic" }}>🤖 {status}</div>}
+        {busy && !writing && <div style={{ color: "var(--panel-muted)", fontStyle: "italic" }}><IconText icon="agent">{status}</IconText></div>}
       </div>
       <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "flex-end" }}>
         <textarea
@@ -591,7 +601,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
           送る
         </button>
       </div>
-      {/* 大きなボタンの列: 💬 おしゃべり（聞き取りの入り切り）・考え中は ■ 止める・📝 まとめてカードに。 */}
+      {/* 大きなボタンの列: おしゃべり（聞き取りの入り切り）・考え中は ■ 止める・まとめてカードに。 */}
       <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
         {listening ? (
           <button
@@ -608,10 +618,10 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
             disabled={starting || build !== null}
             style={bigBtn("#3f7a9a", !starting && build === null)}
           >
-            {starting ? "開いています…" : "💬 おしゃべり"}
+            {starting ? "開いています…" : <IconText icon="chat" gap={6}>おしゃべり</IconText>}
           </button>
         )}
-        {/* 右の枠は1つだけ（3つ並べるとパネルからはみ出した）: 考え中は ■ 止める、ふだんは 📝 まとめてカードに。 */}
+        {/* 右の枠は1つだけ（3つ並べるとパネルからはみ出した）: 考え中は ■ 止める、ふだんは まとめてカードに。 */}
         {busy ? (
           <button
             title="いまの頼み（まとめも）と読み上げを止めます"
@@ -627,7 +637,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
             disabled={!canSummarize}
             style={{ ...bigBtn("#7a5ab0", canSummarize), flex: "0 0 124px", fontSize: 12 }}
           >
-            📝 まとめてカードに
+            <IconText icon="note" gap={6}>まとめてカードに</IconText>
           </button>
         )}
       </div>
@@ -645,13 +655,13 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
         style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4, fontSize: 11, color: "var(--panel-muted)", cursor: "pointer" }}
       >
         <input type="checkbox" checked={speak} onChange={(e) => toggleSpeak(e.target.checked)} />
-        🔊 おしゃべりの返事を声で読み上げる
+        <IconText icon="speaker" gap={4}>おしゃべりの返事を声で読み上げる</IconText>
       </label>
       {listening && (
         <>
           <LevelMeter level={level} />
           <div style={{ marginTop: 2, fontWeight: 600, color: VAD_COLOR[vad] ?? "var(--panel-text)" }}>
-            {VAD_LABEL[vad] ?? "👂 聞いています"}
+            <IconText icon={VAD_ICON[vad] ?? "ear"}>{VAD_LABEL[vad] ?? "聞いています"}</IconText>
             {ear && <span style={{ fontWeight: 400, color: "var(--panel-muted)" }}>（{ear}）</span>}
           </div>
         </>

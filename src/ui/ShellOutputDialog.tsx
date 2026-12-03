@@ -1,3 +1,4 @@
+import { Icon } from "./icons";
 // シェルカード統合（2026-07-06）: window:"hidden" シェル実行の結果パネル。
 // シェルウィンドウを出さない実行では stdout/stderr の行き場がない（odt 指摘）ため、
 // 捕捉した出力（2>&1 時系列マージ＝ウィンドウに見えるものと同じ並び）と終了コードを
@@ -84,7 +85,7 @@ export function ShellOutputDialog({ label, exitCode, output, truncated, onClose 
         </pre>
         {truncated && (
           <div style={{ fontSize: 11, color: "#d9a76a", marginTop: 6 }}>
-            ⚠ 出力が長いため以下を省略しました（64K文字まで表示）。
+            <Icon name="warn" style={{ marginRight: 4 }} />出力が長いため以下を省略しました（64K文字まで表示）。
           </div>
         )}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>

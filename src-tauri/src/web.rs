@@ -1232,7 +1232,7 @@ pub fn find_headless_browser() -> Result<std::path::PathBuf, String> {
                 return Ok(p);
             }
         }
-        Err("ヘッドレス実行できるブラウザが見つかりません。💡 Windows には Microsoft Edge が標準搭載のはずです（標準の場所に msedge.exe がありません）。Edge か Google Chrome をインストールしてください".into())
+        Err("ヘッドレス実行できるブラウザが見つかりません。Windows には Microsoft Edge が標準搭載のはずです（標準の場所に msedge.exe がありません）。Edge か Google Chrome をインストールしてください".into())
     }
     #[cfg(target_os = "macos")]
     {
@@ -1247,7 +1247,7 @@ pub fn find_headless_browser() -> Result<std::path::PathBuf, String> {
                 return Ok(p);
             }
         }
-        Err("ヘッドレス実行できるブラウザが見つかりません。💡 Google Chrome / Chromium / Microsoft Edge のいずれかをインストールしてください".into())
+        Err("ヘッドレス実行できるブラウザが見つかりません。Google Chrome / Chromium / Microsoft Edge のいずれかをインストールしてください".into())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -1262,7 +1262,7 @@ pub fn find_headless_browser() -> Result<std::path::PathBuf, String> {
                 }
             }
         }
-        Err("ヘッドレス実行できるブラウザが見つかりません。💡 chromium / google-chrome をインストールしてください（例: sudo apt install chromium-browser）".into())
+        Err("ヘッドレス実行できるブラウザが見つかりません。chromium / google-chrome をインストールしてください（例: sudo apt install chromium-browser）".into())
     }
 }
 
@@ -1532,7 +1532,7 @@ pub fn format_search_md(
     let mut md = String::from("# Web検索結果\n\n");
     md.push_str(&format!("条件: {conditions}\n"));
     for (q, hits) in sections {
-        md.push_str(&format!("\n## 🔍 {q}（{}件）\n", hits.len()));
+        md.push_str(&format!("\n## {q}（{}件）\n", hits.len()));
         if hits.is_empty() {
             md.push_str("\n（結果なし）\n");
         }
@@ -2108,7 +2108,7 @@ mod tests {
     fn browser_detection_is_actionable() {
         match find_headless_browser() {
             Ok(p) => assert!(p.is_file(), "検出パスが実在しない: {}", p.display()),
-            Err(e) => assert!(e.contains("💡"), "導入ヒントが無い: {e}"),
+            Err(e) => assert!(e.contains("インストール"), "導入ヒントが無い: {e}"),
         }
     }
 
@@ -2201,7 +2201,7 @@ mod tests {
             date: None,
         }];
         let md = format_search_md(&[("q".into(), hits)], "条件", &["d".into()], &["brave: x".into()]);
-        assert!(md.contains("## 🔍 q（1件）"));
+        assert!(md.contains("## q（1件）"));
         assert!(md.contains("\n### T\nhttps://a.jp/x\nc\n（出典: google）"));
         assert!(md.contains("検索していない検索語: d"));
         assert!(md.contains("応答しなかった検索元: brave: x"));

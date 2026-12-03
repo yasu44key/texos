@@ -1,3 +1,4 @@
+import { Icon } from "../ui/icons";
 import { useRef } from "react";
 
 // v1.3-②③: background shape (角丸四角 / 楕円 / 太矢印).
@@ -192,7 +193,7 @@ export function ShapeCard({ shape, selected = false, onGeomEnd, onClickSelect, o
       )}
 
       {/* label (top-left, full opacity, not affected by shape alpha) */}
-      {/* v1.5.6 WS-M M1: ロック中はラベルが無くても 🔒 を出す（モジュール境界の目印）。 */}
+      {/* v1.5.6 WS-M M1: ロック中はラベルが無くても鍵の印を出す（モジュール境界の目印）。 */}
       {(s.label || s.locked) && (
         <div
           style={{
@@ -210,7 +211,7 @@ export function ShapeCard({ shape, selected = false, onGeomEnd, onClickSelect, o
             whiteSpace: "nowrap",
           }}
         >
-          {s.locked ? "🔒 " : ""}
+          {s.locked ? <Icon name="lock" size="0.95em" style={{ marginRight: 3 }} /> : ""}
           {s.label}
         </div>
       )}

@@ -1,3 +1,4 @@
+import { IconText } from "../ui/icons";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { usePanelResize, widthHandleStyle, panelMouseDown } from "./panelResize";
@@ -62,7 +63,7 @@ export function ImagePreview({ objId, label, top, width = null, onResizeEnd, onC
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          🖼 {label}
+          <IconText icon="image">{label}</IconText>
         </span>
         <button
           onClick={onClose}

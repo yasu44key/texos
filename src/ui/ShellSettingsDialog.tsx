@@ -1,3 +1,4 @@
+import { Icon } from "./icons";
 import { useState } from "react";
 
 // シェルカード統合（2026-07-06）: コマンドプロンプト/PowerShell カードの専用設定ダイアログ。
@@ -166,7 +167,7 @@ export function ShellSettingsDialog({ initialLabel, initialSpec, onSave, onCance
         <div style={hintStyle()}>{modeHint}</div>
         {windowMode === "hidden" && !cmd.trim() && (
           <div style={{ ...hintStyle(), color: "#d9a76a" }}>
-            ⚠ コマンドが空欄です。ウィンドウなしでは何も実行されません。
+            <Icon name="warn" style={{ marginRight: 4 }} />コマンドが空欄です。ウィンドウなしでは何も実行されません。
           </div>
         )}
 

@@ -5,7 +5,7 @@
 //   おしゃべり中は一文ごとに読み上げる。形の決まった JSON は使わない（遅さと不安定さの元だった）。
 // - 調べる: 必要なときだけ、AI が返事の代わりに「【調べる】問い」「【読む】ファイル名」「【ウェブ】検索語」
 //   の1行を書く。こちらで実行して【結果】を返し、続きの返事を書かせる（上限 max_lookups 回）。
-//     調べる → rag::search_md（📚 索引カードが作った索引）
+//     調べる → rag::search_md（文書の索引カードが作った索引）
 //     読む   → ファイルカードの中身（PDF・Word は rag::doc_text）
 //     ウェブ → web::run_web_search（手元で動かす SearXNG）。カードの設定 web が true のときだけ。
 // - 聞き取り: 音声カードと同じ常駐プロセス（python/voice_server.py・モデルを載せたまま・GPU）。
@@ -907,7 +907,7 @@ pub(crate) fn agent_clip(card: String, text: String, app: tauri::AppHandle, stat
     }
     let (root, label, _, _) = load_card(state.inner(), &card)?;
     let fname = write_card(&app, &root, &card, &label, "切り出し", &format!("{text}\n"))?;
-    emit(&app, &card, "tool", &format!("📎 カードにしました：{fname}"));
+    emit(&app, &card, "tool", &format!("カードにしました：{fname}"));
     save_talk(&state.app_data, &card);
     Ok(fname)
 }
@@ -985,7 +985,7 @@ fn summarize(app: &tauri::AppHandle, card: &str) -> Result<(), String> {
         });
     let _ = app.emit(if r.is_ok() { "job:done" } else { "job:failed" }, serde_json::json!({ "job_id": job.id }));
     let fname = r?;
-    emit(app, card, "tool", &format!("📝 まとめをカードにしました：{fname}（コンストラクタにつなぐと組めます）"));
+    emit(app, card, "tool", &format!("まとめをカードにしました：{fname}（コンストラクタにつなぐと組めます）"));
     say(card, "まとめをカードにしました。");
     Ok(())
 }
@@ -1098,7 +1098,7 @@ fn system_prompt(w: &World, extra: Option<&str>, web: bool) -> String {
     );
     s.push_str("索引: ");
     if w.indexes.is_empty() {
-        s.push_str("なし（【調べる】は使えない。📚 索引カードで作れる）\n");
+        s.push_str("なし（【調べる】は使えない。文書の索引カードで作れる）\n");
     } else {
         s.push_str(&format!("{}\n", w.indexes.join("、")));
     }
@@ -1110,7 +1110,7 @@ fn system_prompt(w: &World, extra: Option<&str>, web: bool) -> String {
         s.push_str(&format!("- {}（{}）\n", f.label, if f.mime.is_empty() { "種類不明" } else { &f.mime }));
     }
     if !web {
-        s.push_str("ウェブ検索: オフ（ユーザーがパネルの 🌐 で入れると使える。外の情報が要るときは、そう伝える）\n");
+        s.push_str("ウェブ検索: オフ（ユーザーがパネルの「ウェブ」で入れると使える。外の情報が要るときは、そう伝える）\n");
     }
     if !w.linked.is_empty() {
         let names: Vec<String> = w
@@ -1140,7 +1140,7 @@ type ToolOut = Result<(String, String), String>;
 /// `索引名｜問い` と書かれていればその索引、無ければ既定（つないだ索引 → 1つだけならそれ → 先頭）。
 fn do_search(root: &Path, w: &World, arg: &str, text: &str) -> ToolOut {
     if w.indexes.is_empty() {
-        return Err("索引がありません（📚 索引カードで作れます）".into());
+        return Err("索引がありません（文書の索引カードで作れます）".into());
     }
     let named = arg.split_once(['｜', '|']).map(|(n, q)| (n.trim(), q.trim())).filter(|(n, _)| w.indexes.iter().any(|i| i == n));
     let (name, query) = match named {
@@ -1152,8 +1152,8 @@ fn do_search(root: &Path, w: &World, arg: &str, text: &str) -> ToolOut {
     let espec: flow::FilterSpec =
         serde_json::from_value(serde_json::json!({ "builtin": "rag_search" })).map_err(|e| e.to_string())?;
     match rag::search_md(root, &espec, &name, query, SEARCH_K)? {
-        Some(md) => Ok((md, format!("🔎 索引「{name}」で調べました：{}", short(query, 40)))),
-        None => Ok(("近い箇所はありませんでした".into(), format!("🔎 索引「{name}」：見つからず"))),
+        Some(md) => Ok((md, format!("索引「{name}」で調べました：{}", short(query, 40)))),
+        None => Ok(("近い箇所はありませんでした".into(), format!("索引「{name}」：見つからず"))),
     }
 }
 
@@ -1178,15 +1178,15 @@ fn do_read(root: &Path, w: &World, arg: &str) -> ToolOut {
     }
     let bytes = std::fs::read(&full).map_err(|e| format!("{}: {e}", f.label))?;
     let text = rag::doc_text(&ext, &bytes)?;
-    Ok((cut(&text, READ_CHARS), format!("📄 「{}」を読みました", f.label)))
+    Ok((cut(&text, READ_CHARS), format!("「{}」を読みました", f.label)))
 }
 
 /// ウェブ検索（手元の SearXNG）。外へ出るのは検索語だけ。使ったことは検索語ごと記録に残す。
 fn do_web(query: &str, on: bool, cancel: &AtomicBool) -> ToolOut {
     if !on {
         return Ok((
-            "ウェブ検索はオフです。手元の知識と資料で答え、外の情報が要るならパネルの 🌐 を入れるよう伝えてください。".into(),
-            "🌐 ウェブ検索はオフです（パネルの 🌐 で入れられます）".into(),
+            "ウェブ検索はオフです。手元の知識と資料で答え、外の情報が要るならパネルの「ウェブ」を入れるよう伝えてください。".into(),
+            "ウェブ検索はオフです（パネルの「ウェブ」で入れられます）".into(),
         ));
     }
     if query.is_empty() {
@@ -1197,10 +1197,10 @@ fn do_web(query: &str, on: bool, cancel: &AtomicBool) -> ToolOut {
         Some(o) => {
             let md = String::from_utf8_lossy(&o.bytes).into_owned();
             // 根拠にしたページを、検索語の下に並べる（画面の1行と会話の記録の両方に残る）。
-            let line = format!("🌐 ウェブで調べました：{}{}", short(query, 40), sources_of(&md));
+            let line = format!("ウェブで調べました：{}{}", short(query, 40), sources_of(&md));
             Ok((md, line))
         }
-        None => Ok(("結果はありませんでした".into(), format!("🌐 ウェブ：見つからず（{}）", short(query, 40)))),
+        None => Ok(("結果はありませんでした".into(), format!("ウェブ：見つからず（{}）", short(query, 40)))),
     }
 }
 
@@ -1224,7 +1224,7 @@ mod tests {
 
     #[test]
     fn web_sources_are_listed_under_the_query() {
-        let md = "# Web検索結果\n\n条件: x\n\n## 🔍 q（2件）\n\n### A [公式]\nhttps://a.example/x\n抜粋\n\n### B\nhttps://b.example\n";
+        let md = "# Web検索結果\n\n条件: x\n\n## q（2件）\n\n### A [公式]\nhttps://a.example/x\n抜粋\n\n### B\nhttps://b.example\n";
         assert_eq!(sources_of(md), "\n  - [A  公式](https://a.example/x)\n  - [B](https://b.example)");
         assert_eq!(sources_of("結果なし"), "");
     }

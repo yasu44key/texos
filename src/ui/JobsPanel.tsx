@@ -1,3 +1,4 @@
+import { Icon, IconText, type IconName } from "./icons";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
@@ -19,10 +20,10 @@ export type JobRow = {
   stopCmd?: string;
 };
 
-const KIND_ICON: Record<string, string> = {
-  flow: "▶",
-  chat: "💬",
-  setup: "⬇",
+const KIND_ICON: Record<string, IconName> = {
+  flow: "play",
+  chat: "chat",
+  setup: "refresh",
 };
 
 function elapsedText(startedAt: number, now: number): string {
@@ -84,7 +85,7 @@ export function JobsPanel({ jobs }: { jobs: JobRow[] }) {
       {jobs.map((j) => (
         <div key={j.id} style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span title={j.kind} style={{ width: 20, textAlign: "center" }}>
-            {KIND_ICON[j.kind] ?? "•"}
+            {KIND_ICON[j.kind] ? <Icon name={KIND_ICON[j.kind]} /> : "•"}
           </span>
           <span
             style={{
@@ -125,7 +126,7 @@ export function JobsPanel({ jobs }: { jobs: JobRow[] }) {
               }
               style={btn("#2f6f4f")}
             >
-              ⏹ 停止
+              <IconText icon="stop" gap={4}>停止</IconText>
             </button>
           )}
           <button

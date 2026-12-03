@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon, type IconName } from "./icons";
 
 export interface MenuItem {
   label: string;
@@ -18,6 +19,49 @@ export interface MenuItem {
   // v1.5.12 メニュー再編: 項目の右クリック＝別動作（ユーザーのカード/モジュールの
   // 「名前の編集（カテゴリ移動）」）。未設定の項目では右クリックは何もしない。
   onAltClick?: () => void;
+  // 2026-12 アイコン統一: ラベル左の線画アイコン（文字と同じ色）。絵文字はラベルに入れない。
+  // ルール: アイコンは「分類（その先にもう1段ある案内）」にだけ付ける。操作・具体項目には付けない。
+  icon?: IconName;
+  // 2026-12: サブメニュー先頭の小見出し（いまどの分類にいるか）。クリック不可・淡色。
+  header?: boolean;
+}
+
+// ── 2026-12 メニュー統一: サブメニューの履歴と、自動で付ける小見出し・戻る ──
+export interface MenuLevel {
+  items: MenuItem[];
+  /** このメニューを開いた項目の名前（先頭の小見出し）。トップは無し。 */
+  title?: string;
+  icon?: IconName;
+}
+export interface MenuState extends MenuLevel {
+  x: number;
+  y: number;
+  /** 親メニューの列（最後が直近の親）。空ならトップ。 */
+  trail: MenuLevel[];
+}
+
+export const MENU_BACK_LABEL = "← 戻る";
+
+/** 「カードを置く ...」→「カードを置く」（小見出し用に末尾の … を落とす）。 */
+export function menuTitle(label: string): string {
+  return label.replace(/\s*(\.\.\.|…)\s*$/, "").trim();
+}
+
+/** ✓ の付け替えだけの開き直しを同じメニューとみなすための署名。 */
+export function menuSig(items: MenuItem[]): string {
+  return items.map((i) => (i.divider ? "-" : i.label.replace(/^(✓ |　)/, ""))).join("\n");
+}
+
+/** サブメニューなら先頭に小見出し、最下段に「← 戻る」を足す。トップはそのまま。 */
+export function withMenuChrome(m: MenuState, back: () => void): MenuItem[] {
+  if (m.trail.length === 0) return m.items;
+  const head: MenuItem[] = m.title ? [{ label: m.title, icon: m.icon, header: true, onClick: () => {} }] : [];
+  return [
+    ...head,
+    ...m.items,
+    { label: "", divider: true, onClick: () => {} },
+    { label: MENU_BACK_LABEL, keepOpen: true, onClick: back },
+  ];
 }
 
 interface ContextMenuProps {
@@ -25,11 +69,13 @@ interface ContextMenuProps {
   y: number;
   items: MenuItem[];
   onClose: () => void;
+  /** 項目が選ばれた（onClick の直前）。App がサブメニューの親を覚えるのに使う。 */
+  onPick?: (item: MenuItem) => void;
   // v1.3.4: メニュー項目の説明ツールチップを出すか（設定で切替）。
   showHints?: boolean;
 }
 
-export function ContextMenu({ x, y, items, onClose, showHints = true }: ContextMenuProps) {
+export function ContextMenu({ x, y, items, onClose, onPick, showHints = true }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   // ホバー中の項目の説明と表示位置（自前ツールチップ）。
   const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
@@ -95,11 +141,27 @@ export function ContextMenu({ x, y, items, onClose, showHints = true }: ContextM
                 margin: "4px 8px",
               }}
             />
+          ) : item.header ? (
+            <div
+              key={i}
+              style={{
+                padding: "5px 12px 3px",
+                fontSize: 11,
+                color: "var(--menu-dim, #5a6378)",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              {item.icon && <Icon name={item.icon} size={13} />}
+              {item.label}
+            </div>
           ) : (
             <div
               key={i}
               onClick={() => {
                 if (item.disabled) return;
+                if (item.label !== MENU_BACK_LABEL) onPick?.(item);
                 item.onClick();
                 if (!item.keepOpen) onClose();
               }}
@@ -160,6 +222,7 @@ export function ContextMenu({ x, y, items, onClose, showHints = true }: ContextM
                     }}
                   />
                 )}
+                {item.icon && <Icon name={item.icon} size={15} style={{ verticalAlign: "unset" }} />}
                 {item.label}
               </span>
               {item.shortcut && (

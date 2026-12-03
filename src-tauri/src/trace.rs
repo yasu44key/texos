@@ -380,7 +380,7 @@ fn status_label(s: &str) -> &'static str {
         "error" => "✗ エラー",
         "nodata" => "― no-data（材料なし・実行せず）",
         "reused" => "↺ 再利用（同じ実行内の結果を配布・再実行なし）",
-        "unfinished" => "⚠ 未完了（途中で中断／構造エラー）",
+        "unfinished" => "△ 未完了（途中で中断／構造エラー）",
         "info" => "ℹ 情報",
         _ => "?",
     }
@@ -495,7 +495,7 @@ pub(crate) fn render_markdown(trace: &Trace, entries: &[TraceEntry], sum: &Trace
     let n_err = entries.iter().filter(|e| e.status == "error" || e.status == "unfinished").count();
     let verdict = match (sum.fatal, sum.report) {
         (Some(e), _) => format!("✗ 実行失敗: {e}"),
-        (None, Some(r)) if !r.errors.is_empty() || n_err > 0 => "⚠ エラーあり".to_string(),
+        (None, Some(r)) if !r.errors.is_empty() || n_err > 0 => "△ エラーあり".to_string(),
         _ => "✓ 完了".to_string(),
     };
     md.push_str(&format!("- 結果: {verdict}\n"));
@@ -509,7 +509,7 @@ pub(crate) fn render_markdown(trace: &Trace, entries: &[TraceEntry], sum: &Trace
             "error" => "✗",
             "nodata" => "―",
             "reused" => "↺",
-            "unfinished" => "⚠",
+            "unfinished" => "△",
             _ => "ℹ",
         };
         md.push_str(&format!(

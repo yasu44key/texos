@@ -52,7 +52,7 @@ const STATUS: Record<string, { text: string; fg: string; bg: string }> = {
   error: { text: "✗ エラー", fg: "#d97f7f", bg: "#5d2f2f66" },
   nodata: { text: "― no-data（材料なし・実行せず）", fg: "#aeb8cc", bg: "#3a425566" },
   reused: { text: "↺ 再利用（同じ実行内の結果）", fg: "#8fb8e8", bg: "#2f456066" },
-  unfinished: { text: "⚠ 未完了（中断／構造エラー）", fg: "#d9a76a", bg: "#5d4a2f66" },
+  unfinished: { text: "△ 未完了（中断／構造エラー）", fg: "#d9a76a", bg: "#5d4a2f66" },
   info: { text: "ℹ 情報", fg: "#aeb8cc", bg: "#3a425566" },
 };
 
