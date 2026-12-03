@@ -1,5 +1,5 @@
 import { IconText } from "../ui/icons";
-import { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect, memo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { startCtrlCloneDrag } from "./ctrlCloneDrag";
 
@@ -79,7 +79,7 @@ interface Props {
   onResize?: (id: string, width: number) => void;
 }
 
-export function NoteCard({
+function NoteCardImpl({
   id, text, x, y,
   width = 220, fontSize = 13, bold = false, color = null, titleSize = null, fileRef = null,
   rotation = null, fontFamily = null, textColor = null,
@@ -377,3 +377,6 @@ export function NoteCard({
     </div>
   );
 }
+
+// props が変わらない付箋は作り直さない（App の再レンダーに巻き込まれないように）。
+export const NoteCard = memo(NoteCardImpl);

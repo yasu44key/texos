@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 export interface RelationInfo {
   id: number;
   from_id: string;
@@ -71,7 +73,10 @@ export function edgePoint(n: NodeBox, toward: { x: number; y: number }) {
   return { x: c.x + dx * t, y: c.y + dy * t };
 }
 
-export function LinkLayer({
+// props が変わらない間は矢印を作り直さない（nodes / invalidIds は App 側で useMemo 済み）。
+export const LinkLayer = memo(LinkLayerImpl);
+
+function LinkLayerImpl({
   nodes,
   relations,
   tempLine,

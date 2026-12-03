@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -130,6 +130,20 @@ interface LinkDrag {
 // 「横4×縦3単位」に収まる正方グリッド（150/4=37.5, 115/3≈38.3 → 38）。
 // 図形の対角（左上・右下）をこの格子に吸着させる。カードの配置は自由なまま。
 export const SHAPE_GRID = 38;
+
+/** バックエンドから読み直した一覧 next を、前の一覧 prev と突き合わせる。同じ位置の要素の
+ *  中身（JSON）が同じなら前のオブジェクトを使い回し、全部同じなら prev をそのまま返す
+ *  ＝ state が変わらず再レンダーも起きない。 */
+function keepSame<T>(prev: T[], next: T[]): T[] {
+  let same = prev.length === next.length;
+  const out = next.map((n, i) => {
+    const p = prev[i];
+    if (p !== undefined && JSON.stringify(p) === JSON.stringify(n)) return p;
+    same = false;
+    return n;
+  });
+  return same ? prev : out;
+}
 
 // pfpdf プリセットが npx で呼ぶ版（固定＝結果が版上げで変わらない・2回目以降はキャッシュで動く）。
 // 版上げは実機で1回変換を確かめてから。
@@ -517,12 +531,18 @@ function App() {
           return next;
         });
       }
-      setObjects(items);
-      setRelations(rels);
-      setNotes(ns);
-      setShapes(shps);
+      // 中身が変わっていない要素は前のオブジェクトを使い回し、全部同じなら配列ごと据え置く。
+      // ウィンドウに戻ったとき等の「読み直したが何も変わっていない」refresh で、全カードと
+      // 矢印が作り直されて引っかかるのを防ぐ。
+      setObjects((prev) => keepSame(prev, items));
+      setRelations((prev) => keepSame(prev, rels));
+      setNotes((prev) => keepSame(prev, ns));
+      setShapes((prev) => keepSame(prev, shps));
       // Restore expansion state from the saved per-object flags.
-      setExpanded(new Set(items.filter((o) => o.expanded).map((o) => o.id)));
+      const exp = items.filter((o) => o.expanded).map((o) => o.id);
+      setExpanded((prev) =>
+        prev.size === exp.length && exp.every((id) => prev.has(id)) ? prev : new Set(exp)
+      );
     } catch (e) {
       console.error("refresh failed", e);
     }
@@ -5919,7 +5939,8 @@ function App() {
 
   const handleNoteSave = useCallback(async (id: string, text: string) => {
     try {
-      const note = notes.find((n) => n.id === id);
+      // notesRef を読む（deps に notes を入れると、refresh のたびに全付箋が作り直される）。
+      const note = notesRef.current.find((n) => n.id === id);
       if (note?.file_ref) {
         // File-linked note: write back to the real file (in-canvas editing).
         await invoke("write_text_file", { path: note.file_ref, text });
@@ -5932,11 +5953,11 @@ function App() {
     } catch (e) {
       console.error("note save failed", e);
     }
-  }, [notes, refresh]);
+  }, [refresh]);
 
   const handleNoteResize = useCallback(
     async (id: string, width: number) => {
-      const note = notes.find((n) => n.id === id);
+      const note = notesRef.current.find((n) => n.id === id);
       if (!note) return;
       try {
         await invoke("set_note_style", {
@@ -5955,12 +5976,12 @@ function App() {
         console.error("set_note_style failed", e);
       }
     },
-    [notes, pushUndo]
+    [pushUndo]
   );
 
   const handleNoteStyle = useCallback(
     async (id: string, fontSize: number, bold: boolean) => {
-      const note = notes.find((n) => n.id === id);
+      const note = notesRef.current.find((n) => n.id === id);
       if (!note) return;
       try {
         await invoke("set_note_style", { id, width: note.width, fontSize, bold });
@@ -6767,6 +6788,9 @@ function App() {
   // 入力MIMEが accept_mime に合わない場合は赤矢印で警告（実行前に分かる）。
   // 上流がフィルタなら「そのフィルタの出力MIME」で照合（連鎖対応）。
   // 空のドロップポイントは保留（中身が入った時点で判定）。
+  // useMemo: 関係のない state の変化（編集権の合図・ジョブの進捗など）で作り直さない
+  // ＝ LinkLayer の memo が効く。
+  const invalidFlowIds = useMemo(() => {
   const objById = new Map(objects.map((o) => [o.id, o]));
   const noteIds = new Set(notes.map((n) => n.id));
   const invalidFlowIds = new Set<number>();
@@ -6805,6 +6829,20 @@ function App() {
     }
     if (!mimeMatches(accept, src.mime_type)) invalidFlowIds.add(r.id);
   }
+  return invalidFlowIds;
+  }, [objects, notes, relations]);
+
+  // 矢印が付く箱（カード＋付箋）。付箋は実測サイズ（noteSizes）が変わったら作り直す。
+  const linkNodes = useMemo(
+    () => [
+      ...objects.map((o) => ({ id: o.id, x: o.pos_x, y: o.pos_y, w: CARD_W, h: CARD_H })),
+      ...notes.map((n) => {
+        const s = noteSizes.get(n.id) ?? noteSize(n);
+        return { id: n.id, x: n.pos_x, y: n.pos_y, w: s.w, h: s.h };
+      }),
+    ],
+    [objects, notes, noteSizes]
+  );
 
   return (
     <>
@@ -6838,13 +6876,7 @@ function App() {
             />
           ))}
         <LinkLayer
-          nodes={[
-            ...objects.map((o) => ({ id: o.id, x: o.pos_x, y: o.pos_y, w: CARD_W, h: CARD_H })),
-            ...notes.map((n) => {
-              const s = measuredNoteSize(n);
-              return { id: n.id, x: n.pos_x, y: n.pos_y, w: s.w, h: s.h };
-            }),
-          ]}
+          nodes={linkNodes}
           relations={relations}
           tempLine={linkDrag}
           onDeleteRelation={handleDeleteRelation}

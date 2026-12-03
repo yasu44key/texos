@@ -1,5 +1,5 @@
 import { Icon } from "../ui/icons";
-import { useRef } from "react";
+import { useRef, memo } from "react";
 
 // v1.3-②③: background shape (角丸四角 / 楕円 / 太矢印).
 // Shapes sit BEHIND cards and work as visual thought-groups: dragging a shape
@@ -45,7 +45,7 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-export function ShapeCard({ shape, selected = false, onGeomEnd, onClickSelect, onToggleSelect, onDragCards, snapGrid }: Props) {
+function ShapeCardImpl({ shape, selected = false, onGeomEnd, onClickSelect, onToggleSelect, onDragCards, snapGrid }: Props) {
   const s = shape;
   const ref = useRef<HTMLDivElement>(null);
 
@@ -252,3 +252,6 @@ export function ShapeCard({ shape, selected = false, onGeomEnd, onClickSelect, o
     </div>
   );
 }
+
+// props が変わらない図形は作り直さない（App の再レンダーに巻き込まれないように）。
+export const ShapeCard = memo(ShapeCardImpl);

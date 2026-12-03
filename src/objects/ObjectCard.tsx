@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, lazy, Suspense } from "react";
+import { useRef, useState, useEffect, lazy, Suspense, memo as reactMemo } from "react";
 import { Icon, IconText, type IconName } from "../ui/icons";
 import { invoke } from "@tauri-apps/api/core";
 import { InlineTextEditor } from "./InlineTextEditor";
@@ -383,7 +383,7 @@ function aiConnOf(ref: string | null | undefined): { provider?: string; endpoint
   }
 }
 
-export function ObjectCard({
+function ObjectCardImpl({
   id, realId, label, mimeType, x, y,
   committed = false, active = false, lost = null,
   isProject = false, isUrl = false, webUpdate = false, isFolder = false, isFilter = false, isDrop = false,
@@ -1134,3 +1134,23 @@ export function ObjectCard({
     </div>
   );
 }
+
+// props が変わらないカードは作り直さない。App のどこか1か所の state が変わるたびに全カードを
+// 描き直していたのが、カードが増えるとパン中の引っかかりになっていた。
+// runAlert だけは App が毎回新しいオブジェクトを作るので、中身で比べる。
+function sameProps(a: Props, b: Props): boolean {
+  const ka = Object.keys(a) as (keyof Props)[];
+  if (ka.length !== Object.keys(b).length) return false;
+  for (const k of ka) {
+    if (k === "runAlert") {
+      const x = a.runAlert, y = b.runAlert;
+      if (x === y) continue;
+      if (!x || !y || x.level !== y.level || x.message !== y.message || x.at !== y.at) return false;
+    } else if (!Object.is(a[k], b[k])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const ObjectCard = reactMemo(ObjectCardImpl, sameProps);

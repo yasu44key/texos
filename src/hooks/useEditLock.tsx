@@ -36,8 +36,18 @@ export function useEditLock(opts: {
   optsRef.current = opts;
 
   const apply = useCallback((s: EditStatus) => {
+    // 中身が同じなら state を更新しない。10秒ごとの生存の合図（edit_touch）のたびに
+    // App 全体が再レンダーされ、カードが多いとパン中に引っかかっていた。
+    const p = statusRef.current;
+    const same =
+      !!p &&
+      p.mode === s.mode &&
+      p.holder === s.holder &&
+      p.holder_active === s.holder_active &&
+      p.me === s.me &&
+      p.took === s.took;
     statusRef.current = s;
-    setStatus(s);
+    if (!same) setStatus(s);
     if (s.took) optsRef.current.onTook();
   }, []);
 
