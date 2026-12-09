@@ -3,7 +3,8 @@
 // ヒットテストと setMenu は App 側（handleContextMenu）に残す。
 import { invoke } from "@tauri-apps/api/core";
 import type { MenuItem } from "./ContextMenu";
-import type { ShapeInfo } from "../objects/ShapeCard";
+import { parseStroke, type ShapeInfo } from "../objects/ShapeCard";
+import { SHAPE_PRESETS, presetOf, shapeGeometry } from "../shapes/presets";
 import type { NoteInfo, VirtualBodyInfo } from "../model";
 import { SHAPE_COLORS, THEME_GROUPS, isTextMime, lostOf, lostRealOf, isInternalReal } from "../model";
 
@@ -177,7 +178,8 @@ export interface MenuActions {
   // 図形
   shapeClickSelect: (id: string) => void;
   // v1.4.23 ③: 選択部（カード＋コメント）を囲む図形を新規作成して選択状態にする。
-  shapeAroundSelection: () => void;
+  /** 選択（カード・コメント・図形）を囲む図形を作る。kind 省略時は角丸四角。 */
+  shapeAroundSelection: (kind?: string) => void;
   // v1.4.25 ⑤: 図形グリッドスナップのオン/オフ切替と、全図形の強制スナップ。
   toggleShapeSnap: () => void;
   // v1.5.6 WS-M M1: 図形ロック＋モジュール化。
@@ -189,6 +191,10 @@ export interface MenuActions {
   dissolveOp: (id: string) => void;
   snapAllShapes: () => void;
   shapeStyle: (id: string, fill: string, opacity: number) => void;
+  /** 図形の表現力 段階1: 中を編集に入る。 */
+  shapeEdit: (id: string) => void;
+  /** 図形の表現力 段階1: 形・線を変える（stroke=null で線を自動に戻す）。 */
+  shapeForm: (id: string, patch: { kind?: string; stroke?: string | null }) => void;
   shapeRotate: (id: string, deg: number) => void;
   shapeFitToCards: (id: string) => void;
   shapeAlignGrid: (id: string) => void;
@@ -197,10 +203,43 @@ export interface MenuActions {
   shapeLabel: (id: string, current: string) => void;
   shapeZ: (id: string, front: boolean) => void;
   shapeDelete: (id: string) => void;
+  /** 図形どうしをつなぐ線: 矢尻・線の形・線の見た目を変える。 */
+  lineUpdate: (id: string, patch: { head?: "end" | "start" | "none"; route?: "elbow" | "straight"; stroke?: string | null }) => void;
+  /** 線の文字を変える。 */
+  lineLabel: (id: string) => void;
+  /** 線でつながった図形と線を全部選ぶ（2段目の選択）。 */
+  selectShapeConnected: (id: string) => void;
 }
 
 // v1.3.4: 区切り線アイテム。グループ間に挟む。
 const DIV: MenuItem = { divider: true, label: "", onClick: () => {} };
+
+// 図形の表現力 段階1 §7: 形の一覧のメニュー項目（その形の線画を添える）。
+function presetMenuItems(category: "basic" | "flow", pick: (kind: string) => void, current?: string): MenuItem[] {
+  return SHAPE_PRESETS.filter((p) => p.category === category).map((p) => {
+    // 22x16 の枠に、その形の縦横比で収めた小さな線画。
+    const [dw, dh] = p.defaultSize;
+    const k = Math.min(22 / dw, 16 / dh);
+    const w = dw * k, h = dh * k;
+    const g = shapeGeometry(p.id, w, h, 0);
+    const ox = (22 - w) / 2, oy = (16 - h) / 2;
+    const shapePath = `${g.d} ${g.decor}`.replace(/([MLCA])([^MLCAZ]*)/g, (_m, cmd: string, args: string) => {
+      const n = args.trim().split(/\s+/).map(Number);
+      if (cmd === "A") return `A${n[0]} ${n[1]} ${n[2]} ${n[3]} ${n[4]} ${n[5] + ox} ${n[6] + oy} `;
+      const out: number[] = [];
+      for (let i = 0; i < n.length; i += 2) out.push(n[i] + ox, n[i + 1] + oy);
+      return `${cmd}${out.join(" ")} `;
+    });
+    return {
+      label: (current === undefined ? "" : current === p.id ? "✓ " : "　") + p.name,
+      shapePath,
+      onClick: () => pick(p.id),
+    };
+  });
+}
+
+// 線の色（塗りの色と同じ並び＋白・黒）。
+const STROKE_COLORS: [string, string][] = [...SHAPE_COLORS, ["白", "#f2f4f8"], ["黒", "#1b1e24"]];
 
 // v1.3.4: 先頭・末尾・連続する区切り線を畳む（条件分岐で空グループになっても綺麗に）。
 function compact(items: MenuItem[]): MenuItem[] {
@@ -1023,13 +1062,71 @@ export function buildShapeMenu(
   hasUnselectedAbove: boolean,
   // v1.4.x: 図形に乗っているカード/コメントが2枚以上あるか（格子整列が意味を持つ条件）。
   canArrangeAbove: boolean,
-  a: MenuActions
+  a: MenuActions,
+  /** 線でほかの図形とつながっているか。 */
+  connected = false
 ): MenuItem[] {
-  const kindName = sh?.kind === "ellipse" ? "楕円" : sh?.kind === "arrow" ? "矢印" : "角丸四角";
+  const preset = presetOf(sh?.kind ?? "rect");
+  const kindName = preset.name;
+  const st = parseStroke(sh?.stroke);
+  const setStroke = (patch: Partial<typeof st>) =>
+    a.shapeForm(shapeId, { stroke: JSON.stringify({ ...st, ...patch }) });
   return [
     { label: `図形「${sh?.label || kindName}」`, onClick: () => {}, header: true },
+    // 図形の表現力 段階1 §3・§7。
+    {
+      label: "中を編集",
+      shortcut: "ダブルクリック",
+      hint: "図形の中に文字を書きます。Esc か図形の外をクリックで終わります。",
+      onClick: () => a.shapeEdit(shapeId),
+    },
+    {
+      label: "形を変更 ...",
+      hint: "色・中身・乗っているカードはそのままで、形だけを変えます。",
+      onClick: () =>
+        a.openSubmenu([
+          { label: "基本の形", onClick: () => {}, header: true },
+          ...presetMenuItems("basic", (k) => a.shapeForm(shapeId, { kind: k }), sh?.kind),
+          { label: "フローチャート", onClick: () => {}, header: true },
+          ...presetMenuItems("flow", (k) => a.shapeForm(shapeId, { kind: k }), sh?.kind),
+        ]),
+    },
+    {
+      label: "線 ...",
+      hint: "枠の線の色・太さ・種類を変えます。「自動」は塗りの色に合わせた線です。",
+      onClick: () =>
+        a.openSubmenu([
+          { label: "線の色", onClick: () => {}, header: true },
+          { label: (st.color === null ? "✓ " : "　") + "自動（塗りに合わせる）", onClick: () => setStroke({ color: null }) },
+          ...STROKE_COLORS.map(([name, hex]) => ({
+            label: (st.color === hex ? "✓ " : "　") + name,
+            swatch: hex,
+            onClick: () => setStroke({ color: hex }),
+          })),
+          { label: "太さ", onClick: () => {}, header: true },
+          ...([["細い", 1], ["ふつう", 1.5], ["太い", 3], ["とても太い", 5]] as [string, number][]).map(([name, wd]) => ({
+            label: ((st.width ?? preset.strokeWidth ?? 1.5) === wd ? "✓ " : "　") + name,
+            onClick: () => setStroke({ width: wd }),
+          })),
+          { label: "種類", onClick: () => {}, header: true },
+          ...([["実線", "solid"], ["破線", "dash"], ["点線", "dot"]] as [string, "solid" | "dash" | "dot"][]).map(([name, dash]) => ({
+            label: (st.dash === dash ? "✓ " : "　") + name,
+            onClick: () => setStroke({ dash }),
+          })),
+          DIV,
+          { label: "線を最初の設定に戻す", onClick: () => a.shapeForm(shapeId, { stroke: null }) },
+        ]),
+    },
     ...(hasUnselectedAbove
       ? [{ label: "上のカードをまとめて選択", onClick: () => a.shapeClickSelect(shapeId) }]
+      : []),
+    ...(connected
+      ? [{
+          label: "つながっているものを選択",
+          shortcut: "もう一度クリック",
+          hint: "線でつながった図形と線をまとめて選びます。まとめて動かしたり、大きさを変えたりできます。",
+          onClick: () => a.selectShapeConnected(shapeId),
+        }]
       : []),
     ...(canArrangeAbove
       ? [
@@ -1065,7 +1162,7 @@ export function buildShapeMenu(
           }))
         ),
     },
-    ...(sh?.kind === "arrow"
+    ...(preset.rotatable
       ? [
           {
             label: "向きを変更 ...",
@@ -1118,7 +1215,7 @@ export function buildShapeMenu(
     { label: "名前を変更...", onClick: () => a.shapeLabel(shapeId, sh?.label ?? "") },
     { label: "最前面へ（図形内）", onClick: () => a.shapeZ(shapeId, true) },
     { label: "最背面へ（図形内）", onClick: () => a.shapeZ(shapeId, false) },
-    { label: "図形を削除", danger: true, onClick: () => a.shapeDelete(shapeId) },
+    { label: "図形を削除", shortcut: "Delete", hint: "つながった線も一緒に消えます。Ctrl+Z で戻せます。", danger: true, onClick: () => a.shapeDelete(shapeId) },
   ];
 }
 
@@ -1126,6 +1223,8 @@ interface CanvasMenuCtx {
   selectionCount: number;
   /// v1.3.5: 選択中のコメント(付箋)数。整列・フォーカスはカード＋コメントで判定。
   noteCount: number;
+  /** 選択中の図形の数（線も含む）。 */
+  shapeCount: number;
   theme: string;
   alignItems: MenuItem[];
   bulkItems: MenuItem[];
@@ -1734,6 +1833,10 @@ export function buildCanvasMenu(
   // v1.3.5: フォーカス・整列はカード＋コメントの合計で判定（コメントも整列対象）。
   //         一括操作（まとめて…）はカード専用なのでカード数だけで判定。
   const selTotal = ctx.selectionCount + ctx.noteCount;
+  // 図形も含めた選択の数（フォーカス・囲む・図形の追加で使う。整列はカード＋コメントだけ）。
+  const selAll = selTotal + ctx.shapeCount;
+  // 選択があれば、選んだ形でその選択を囲む。無ければ右クリックした所に置く。
+  const placeShape = (k: string) => (selAll ? a.shapeAroundSelection(k) : a.shapeAdd(k, pos.canvasX, pos.canvasY));
   // v1.5.12 メニュー再編: ライブラリ項目の右クリック＝名前の編集メニュー。
   // ①「名前を編集」（自由改名。「/」でカテゴリ分け）②「既存カテゴリへ移動」の2機能。
   const libCat = (n: string) => {
@@ -1923,7 +2026,7 @@ export function buildCanvasMenu(
   ];
   return compact([
     // ── 選択系（選択があるときだけ）──
-    ...(selTotal
+    ...(selAll
       ? [{
           label: "選択範囲にフォーカス",
           shortcut: "F",
@@ -1933,10 +2036,10 @@ export function buildCanvasMenu(
       : []),
     // v1.4.23 ③: 選択部を囲む図形（角丸四角）を作って選択状態で渡す。囲んでから
     // 図形ドラッグ＝分離モードで、混在する密集地から選択だけを新グループにできる。
-    ...(selTotal
+    ...(selAll
       ? [{
           label: "選択を図形で囲む",
-          hint: "選択したカード・コメントを囲む角丸四角の図形を作り、選択状態のまま渡します。図形をドラッグすると中身ごと動くので、密集した場所から思考のまとまりを切り出せます。",
+          hint: "選択したカード・コメント・図形を囲む角丸四角の図形を作り、選択状態のまま渡します（図形は囲んだ図形の後ろに置きます）。図形をドラッグすると中身ごと動くので、密集した場所から思考のまとまりを切り出せます。別の形で囲むには「図形を追加」から形を選びます。",
           onClick: () => a.shapeAroundSelection(),
         }]
       : []),
@@ -1996,12 +2099,30 @@ export function buildCanvasMenu(
     },
     {
       label: "図形を追加 ...",
-      hint: "角丸四角・楕円・太矢印の図形をカードの背面に置きます。思考のグループ分けや、選択範囲を囲む土台に使います。",
+      hint: "基本の形やフローチャートの部品をカードの背面に置きます。思考のグループ分けや、選択範囲を囲む土台、図の部品に使います。何かを選んでいる時は、選んだ形でその選択を囲みます。",
       onClick: () =>
         a.openSubmenu([
-          { label: "角丸四角", hint: "角丸四角の図形を背面に追加します（思考のまとまりを囲む土台に）。", onClick: () => a.shapeAdd("rect", pos.canvasX, pos.canvasY) },
-          { label: "楕円", hint: "楕円の図形を背面に追加します。", onClick: () => a.shapeAdd("ellipse", pos.canvasX, pos.canvasY) },
-          { label: "太矢印", hint: "面のある太い矢印を背面に追加します（向きは追加後、右クリック→向きを変更）。", onClick: () => a.shapeAdd("arrow", pos.canvasX, pos.canvasY) },
+          // 図形の表現力 段階1 §7: 基本の形／フローチャートの2分類（形は src/shapes/presets.ts）。
+          {
+            label: "基本の形 ...",
+            hint: "角丸四角・楕円・ひし形・星・吹き出しなど。カードを乗せてまとめる土台にも、図を描く部品にも使えます。",
+            onClick: () => a.openSubmenu(presetMenuItems("basic", placeShape)),
+          },
+          {
+            label: "フローチャート ...",
+            hint: "処理・判断・端子・データなどフローチャートの部品。置くとすぐ中に文字を書けます（ダブルクリックで編集）。",
+            onClick: () =>
+              a.openSubmenu([
+                ...presetMenuItems("flow", placeShape),
+                DIV,
+                {
+                  label: "矢印（図形をつなぐ線）",
+                  shapePath: "M2 8 L17 8 M13 4.5 L19 8 L13 11.5 Z",
+                  hint: "図形どうしをつなぐ線です。端を図形までドラッグするとつながります。選んだ図形の上下左右の点からドラッグしても引けます。カードの矢印とは別物で、フローの実行には使いません。",
+                  onClick: () => a.shapeAdd("line", pos.canvasX, pos.canvasY),
+                },
+              ]),
+          },
           DIV,
           // v1.4.25 ⑤: 見えない格子（カード≒横4×縦3単位の38px正方）への吸着。
           // オンの間、図形の作成・移動・リサイズの対角が格子に乗る（カードは自由なまま）。
@@ -2069,4 +2190,73 @@ export function buildCanvasMenu(
       onClick: () => a.openSubmenu(settingsSub),
     },
   ]);
+}
+
+
+// 図形どうしをつなぐ線のメニュー（カードの矢印のメニューとは別）。
+export function buildLineMenu(lineId: string, line: ShapeInfo | undefined, head: "end" | "start" | "none", route: "elbow" | "straight", a: MenuActions): MenuItem[] {
+  const st = parseStroke(line?.stroke);
+  const setStroke = (patch: Partial<typeof st>) =>
+    a.lineUpdate(lineId, { stroke: JSON.stringify({ ...st, ...patch }) });
+  const mark = (on: boolean) => (on ? "✓ " : "　");
+  return [
+    { label: line?.label ? `線「${line.label}」` : "図形をつなぐ線", onClick: () => {}, header: true },
+    {
+      label: "矢尻 ...",
+      hint: "矢印の向きを変えます。",
+      onClick: () =>
+        a.openSubmenu([
+          { label: mark(head === "end") + "正向き（→）", onClick: () => a.lineUpdate(lineId, { head: "end" }) },
+          { label: mark(head === "start") + "逆向き（←）", onClick: () => a.lineUpdate(lineId, { head: "start" }) },
+          { label: mark(head === "none") + "なし（ただの線）", onClick: () => a.lineUpdate(lineId, { head: "none" }) },
+        ]),
+    },
+    {
+      label: "線の形 ...",
+      onClick: () =>
+        a.openSubmenu([
+          { label: mark(route === "elbow") + "カギ線（縦と横で折れる）", onClick: () => a.lineUpdate(lineId, { route: "elbow" }) },
+          { label: mark(route === "straight") + "直線", onClick: () => a.lineUpdate(lineId, { route: "straight" }) },
+        ]),
+    },
+    {
+      label: "文字を編集 ...",
+      shortcut: "ダブルクリック",
+      hint: "線の横に添える文字です。線と重ならない位置に出ます。",
+      onClick: () => a.lineLabel(lineId),
+    },
+    {
+      label: "線 ...",
+      hint: "線の色・太さ・種類を変えます。",
+      onClick: () =>
+        a.openSubmenu([
+          { label: "線の色", onClick: () => {}, header: true },
+          { label: mark(st.color === null) + "標準", onClick: () => setStroke({ color: null }) },
+          ...STROKE_COLORS.map(([name, hex]) => ({
+            label: mark(st.color === hex) + name,
+            swatch: hex,
+            onClick: () => setStroke({ color: hex }),
+          })),
+          { label: "太さ", onClick: () => {}, header: true },
+          ...([["細い", 1.2], ["ふつう", 2], ["太い", 3], ["とても太い", 5]] as [string, number][]).map(([name, wd]) => ({
+            label: mark((st.width ?? 2) === wd) + name,
+            onClick: () => setStroke({ width: wd }),
+          })),
+          { label: "種類", onClick: () => {}, header: true },
+          ...([["実線", "solid"], ["破線", "dash"], ["点線", "dot"]] as [string, "solid" | "dash" | "dot"][]).map(([name, dash]) => ({
+            label: mark((st.dash ?? "solid") === dash) + name,
+            onClick: () => setStroke({ dash }),
+          })),
+          DIV,
+          { label: "線を最初の設定に戻す", onClick: () => a.lineUpdate(lineId, { stroke: null }) },
+        ]),
+    },
+    {
+      label: "つながっているものを選択",
+      shortcut: "もう一度クリック",
+      onClick: () => a.selectShapeConnected(lineId),
+    },
+    DIV,
+    { label: "線を削除", shortcut: "Delete", danger: true, onClick: () => a.shapeDelete(lineId) },
+  ];
 }

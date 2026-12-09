@@ -239,6 +239,25 @@ TOOLS: list[dict] = [
         "annotations": {"readOnlyHint": True},
     },
     {
+        "name": "list_shapes",
+        "description": "図形の一覧（id・kind=形のプリセット名・x/y/w/h・label・locked・members（ロック中のみ）・"
+                       "on=乗っているカードの id（形どおりの判定）・text=中の文字の先頭200字）。"
+                       "kind=line は図形どうしをつなぐ線で、from/to（つながった図形の id。宙の端は null）・"
+                       "head（end=正向き / start=逆向き / none=矢尻なし）・label だけを返す。"
+                       "カードの矢印（list_relations）とは別物で、フローの実行には使われない。読むだけ。",
+        "inputSchema": {"type": "object", "properties": {"project": PROJECT_OPT}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "get_shape",
+        "description": "1つの図形の詳細。list_shapes の項目に加えて text（中の文字の全文）と elements"
+                       "（中の部品 id・type・plain を読む順番で。入れ子は深さ優先。画像・文書の部品は name、"
+                       "文書は page・pages も）。読むだけ。",
+        "inputSchema": {"type": "object", "required": ["shape_id"], "properties": {
+            "project": PROJECT_OPT, "shape_id": {"type": "string"}}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
         "name": "read_card_text",
         "description": "付箋の本文、またはテキスト系ファイルカード（実行結果の .md など）の中身を返す。"
                        "既定 20000 字・最大 200000 字。続きは next_offset を offset に渡して読む。"

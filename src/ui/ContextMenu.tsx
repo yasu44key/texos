@@ -14,6 +14,9 @@ export interface MenuItem {
   shortcut?: string;
   // v1.4.16: 付箋の色メニュー等でラベル左に出す色スウォッチ（hex）。
   swatch?: string;
+  // 図形の表現力 段階1 §7: 形の項目に添える、その形の線画（SVG パス。22x16 の枠に描いたもの）。
+  // アイコンの決まりの「意味がわかるものは個別」に当たる（形そのものが意味）。
+  shapePath?: string;
   // v1.4.16: クリックしてもメニューを閉じない（連続で試す用。OK項目で閉じる）。
   keepOpen?: boolean;
   // v1.5.12 メニュー再編: 項目の右クリック＝別動作（ユーザーのカード/モジュールの
@@ -221,6 +224,11 @@ export function ContextMenu({ x, y, items, onClose, onPick, showHints = true }: 
                       flex: "0 0 auto",
                     }}
                   />
+                )}
+                {item.shapePath && (
+                  <svg width={22} height={16} viewBox="-1 -1 24 18" style={{ flex: "0 0 auto" }}>
+                    <path d={item.shapePath} fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinejoin="round" />
+                  </svg>
                 )}
                 {item.icon && <Icon name={item.icon} size={15} style={{ verticalAlign: "unset" }} />}
                 {item.label}

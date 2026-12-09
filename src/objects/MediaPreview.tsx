@@ -1,6 +1,6 @@
 import { IconText } from "../ui/icons";
-import { useEffect, useState } from "react";
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+// 段階3.5: 中身を読む部分は src/media/docSrc.ts（図形の文書の部品と同じ所）に置く。
+import { useCardViewSrc } from "../media/docSrc";
 import { usePanelResize, widthHandleStyle, cornerHandleStyle, panelMouseDown } from "./panelResize";
 
 interface Props {
@@ -21,8 +21,7 @@ interface Props {
 export function MediaPreview({
   objId, label, kind, top, width = null, height = null, onResizeEnd, onClose,
 }: Props) {
-  const [src, setSrc] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { src, failed } = useCardViewSrc(objId);
   // v1.5.16: 動画=右端ハンドル（高さはアスペクト追従）／PDF=右下コーナー（幅高さ独立）。
   const { w, h, panelRef, startWidthDrag, startCornerDrag } = usePanelResize({
     width: width ?? (kind === "pdf" ? 480 : 420),
@@ -31,15 +30,6 @@ export function MediaPreview({
     minH: 220,
     onEnd: (rw, rh) => onResizeEnd?.(rw, rh),
   });
-
-  useEffect(() => {
-    invoke<string>("materialize_view", { id: objId })
-      .then((path) => setSrc(convertFileSrc(path)))
-      .catch((e) => {
-        console.error("materialize_view failed", objId, e);
-        setFailed(true);
-      });
-  }, [objId]);
 
   return (
     <div

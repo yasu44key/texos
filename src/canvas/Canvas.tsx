@@ -46,7 +46,8 @@ interface CanvasProps {
 
 export interface CanvasApi {
   /** Pan/zoom so the given canvas-coords rect fills the viewport (padded). */
-  fitTo: (b: { x: number; y: number; w: number; h: number } | null) => void;
+  /** maxScale: 寄りすぎない上限（既定 1.5。図形の中の部品を大きく見る時は上げる）。 */
+  fitTo: (b: { x: number; y: number; w: number; h: number } | null, maxScale?: number) => void;
   /** v1.4.20 ナビゲーションショートカット用: 全体を表示（Home）。 */
   fitAll: () => void;
   /** 選択範囲にフォーカス（F）。 */
@@ -358,12 +359,12 @@ export function Canvas({ children, onDropFiles, onDropText, onContextMenu, onTra
 
   // Fit a canvas-coords rect into the viewport (centered, padded).
   const fitTo = useCallback(
-    (b: { x: number; y: number; w: number; h: number } | null) => {
+    (b: { x: number; y: number; w: number; h: number } | null, maxScale = 1.5) => {
       if (!b || b.w <= 0 || b.h <= 0) return;
       const rect = containerRef.current!.getBoundingClientRect();
       const pad = 60;
       const raw = Math.min((rect.width - pad * 2) / b.w, (rect.height - pad * 2) / b.h);
-      const s = Math.min(Math.max(raw, 0.05), 1.5); // don't zoom in absurdly for tiny content
+      const s = Math.min(Math.max(raw, 0.05), maxScale); // don't zoom in absurdly for tiny content
       animateTo({
         scale: s,
         x: (rect.width - b.w * s) / 2 - b.x * s,

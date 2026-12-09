@@ -1,6 +1,5 @@
 import { IconText } from "../ui/icons";
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useCardImage } from "../media/imageSrc";
 import { usePanelResize, widthHandleStyle, panelMouseDown } from "./panelResize";
 
 interface Props {
@@ -16,8 +15,8 @@ interface Props {
 
 /** Full-image preview anchored to its card (moves with it), proper aspect ratio. */
 export function ImagePreview({ objId, label, top, width = null, onResizeEnd, onClose }: Props) {
-  const [src, setSrc] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  // 画像を読む部分は src/media/imageSrc.ts（図形の中の画像の部品と共用）。
+  const { src, failed } = useCardImage(objId);
   // v1.5.16: 右端ハンドルで幅リサイズ（高さは画像のアスペクト追従）。確定時に親が永続化。
   const { w, panelRef, startWidthDrag } = usePanelResize({
     width: width ?? 420,
@@ -25,12 +24,6 @@ export function ImagePreview({ objId, label, top, width = null, onResizeEnd, onC
     minW: 200,
     onEnd: (rw) => onResizeEnd?.(rw),
   });
-
-  useEffect(() => {
-    invoke<string>("get_preview", { id: objId })
-      .then(setSrc)
-      .catch(() => setFailed(true));
-  }, [objId]);
 
   return (
     <div

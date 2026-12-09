@@ -1,6 +1,6 @@
 [package]
 name = "texos"
-version = "2.1.4"
+version = "2.2.0"
 description = "TexoS - 織り紡ぐ者たち"
 authors = ["Yoshiki Yasunaga"]
 edition = "2021"
@@ -65,6 +65,11 @@ tauri-plugin-window-state = "2"
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.61"
 windows = { version = "0.61", features = [
+  # 図形の表現力 段階3.5: 文書の部品の PDF のページを絵にする（Windows 標準の PDF 描画）。
+  "Data_Pdf",
+  "Foundation",
+  "Storage",
+  "Storage_Streams",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   # Web検索 P1: CreateJobObjectW の引数型（SECURITY_ATTRIBUTES）。

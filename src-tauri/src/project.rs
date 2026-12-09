@@ -290,16 +290,25 @@ pub(crate) fn fork_structure_into(src: &Project, new_root: &Path) -> Result<(), 
                 z_order,folder_ref,origin_path,kind,filter_ref,ext,mime_type,note_text,style_ref
                FROM main.virtual_bodies
                WHERE deleted_at IS NULL;
-             INSERT INTO fork.relations (id,from_id,to_id,kind,created_at)
-               SELECT id,from_id,to_id,kind,created_at FROM main.relations rel
+             INSERT INTO fork.relations (id,from_id,to_id,kind,created_at,attrs)
+               SELECT id,from_id,to_id,kind,created_at,attrs FROM main.relations rel
                WHERE rel.deleted_at IS NULL
                  AND NOT EXISTS (
                    SELECT 1 FROM main.virtual_bodies d
                    WHERE d.deleted_at IS NOT NULL AND (d.id = rel.from_id OR d.id = rel.to_id)
                  );
              INSERT INTO fork.shapes
-               (id,kind,pos_x,pos_y,width,height,rotation,fill,opacity,z_order,label,created_at)
-               SELECT id,kind,pos_x,pos_y,width,height,rotation,fill,opacity,z_order,label,created_at
+               (id,kind,pos_x,pos_y,width,height,rotation,fill,opacity,z_order,label,created_at,
+                locked,members,geom,stroke,content,io,hit)
+               SELECT id,kind,pos_x,pos_y,width,height,rotation,fill,opacity,z_order,label,created_at,
+                locked,
+                -- 2026-12-09: 複製でもロックと名簿を保つ（ユーザー決定）。カードは同じ id で
+                -- 写るので名簿はそのまま使える。消したカード（写らない）の id だけ外す。
+                CASE WHEN members IS NULL THEN NULL ELSE (
+                  SELECT json_group_array(m.value) FROM json_each(main.shapes.members) m
+                  WHERE EXISTS (SELECT 1 FROM main.virtual_bodies v
+                                WHERE v.id = m.value AND v.deleted_at IS NULL)) END,
+                geom,stroke,content,io,hit
                FROM main.shapes
                WHERE deleted_at IS NULL;
              INSERT OR IGNORE INTO fork.meta (key,value) SELECT key,value FROM main.meta;",
@@ -366,6 +375,8 @@ pub(crate) fn fork_structure_into(src: &Project, new_root: &Path) -> Result<(), 
             }
         }
         let fork_cas = texos_dir(new_root).join("cas");
+        // 段階3: 図形の中の画像の部品が指すブロブを子の CAS へ写す（子は自分の CAS だけを見る）。
+        copy_shape_blobs(&src.conn, &src.cas_root, &fork_cas);
         let mut file_cards: Vec<(String, String, String, Option<String>)> = Vec::new();
         {
             let mut stmt = src.conn.prepare(

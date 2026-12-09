@@ -962,3 +962,51 @@ button {
     background-color: #0f0f0f69;
   }
 }
+
+/* 図形の表現力 段階1 §5: 図形の中の文字（表示と TipTap の編集で同じ見た目）。 */
+.shape-text {
+  font-family: sans-serif;
+  font-size: 14px;
+  /* 行間は部品ごと（外側の箱に lineHeight を置く・段階2）。 */
+  line-height: inherit;
+  color: var(--card-text, #d0d8e8);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+/* class="shape-text" は TipTap の編集欄（.ProseMirror）そのものに付く。 */
+.shape-text.ProseMirror,
+.shape-text .ProseMirror { outline: none; min-height: 1.45em; background: transparent; border: none; box-shadow: none; }
+.shape-text p { margin: 0; }
+/* 揃えは TextAlign の指定（style 属性）に任せる。アプリ全体の h1 等の揃えを持ち込まない。 */
+.shape-text h1, .shape-text h2 { text-align: left; }
+.shape-text h1 { font-size: 20px; margin: 0 0 4px; font-weight: 700; }
+.shape-text h2 { font-size: 16px; margin: 0 0 3px; font-weight: 700; }
+.shape-text ul, .shape-text ol { margin: 2px 0; padding-left: 1.4em; }
+.shape-text li p { margin: 0; }
+/* 囲みブロック（blockquote を枠つきの箱として使う）。 */
+.shape-text blockquote {
+  margin: 4px 0;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--card-text, #d0d8e8) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--card-text, #d0d8e8) 8%, transparent);
+}
+.shape-text s { opacity: 0.8; }
+/* 蛍光ペン。<mark> の既定の黒文字を持ち込まない。 */
+.shape-text mark { color: inherit; border-radius: 2px; padding: 0 1px; }
+
+/* 図形のつなぎ口（選んだ図形の上下左右）。ドラッグで図形どうしをつなぐ線を引く。 */
+.shape-connect-dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--canvas-bg, #1a1c2a);
+  border: 2px solid var(--accent, #4a90d9);
+  cursor: crosshair;
+  pointer-events: auto;
+  z-index: 2;
+  transition: transform 0.1s;
+}
+.shape-connect-dot:hover { transform: scale(1.35); background: var(--accent, #4a90d9); }

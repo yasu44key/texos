@@ -10,6 +10,58 @@ import { ObjectCard, CARD_W, CARD_H } from "./objects/ObjectCard";
 import { AGENT_PANEL_W } from "./objects/AgentPanel";
 import { NoteCard } from "./objects/NoteCard";
 import { ShapeCard, type ShapeInfo } from "./objects/ShapeCard";
+import { pointInShape, hitPolygonJson, shapeHitKey } from "./shapes/hit";
+import { presetOf } from "./shapes/presets";
+import { clearLive, setDraftLine, setLiveLines, setLiveRects, type LiveRect } from "./shapes/liveGeom";
+import {
+  LINE_KIND, connectedSet, linePoints, newFreeLine, parseLineGeom, sidePoint,
+  type LineEnd, type LineGeom,
+} from "./shapes/lines";
+import { ShapeLineLayer, lineShapeMap } from "./objects/ShapeLineLayer";
+import { normalizeForCrop, fitInto, type ImgFrame } from "./shapes/imageEdit";
+import { ShapeGroupBox, GROUP_FROM_ID, groupBounds, CloneGhost, CLONE_GHOST_ID, type GroupHandle } from "./objects/ShapeGroupBox";
+import {
+  AUDIO_SIZE, contentWithText, docDataOf, emptyContent, firstFillText, isLiveElement, isPictureElement, mediaDataOf,
+  newDocElement, newMediaElement,
+  newImageElement, newTextElement, parseContent, pictureDataOf,
+  type DocData, type ImageData, type ShapeElement, type ShapeLayout,
+} from "./shapes/content";
+import { DOC_EXTS, extOf, loadDocPage } from "./media/docSrc";
+import { MEDIA_EXTS, loadMediaSrc, probeVideoSize } from "./media/mediaSrc";
+
+/** 段階3・3.5: 図形の中へ入れるために取り込んだ画像・文書（Rust の ShapeImage・ShapeDoc）。 */
+type ShapePictureImport =
+  | { kind: "image"; blob: string; name: string; w: number; h: number }
+  | { kind: "doc"; blob: string; name: string; ext: string; view: string; pages: number; w: number; h: number }
+  | { kind: "video" | "audio"; blob: string; name: string; ext: string; w: number; h: number };
+
+/** 回した矩形（中心まわりに rot 度）を囲む、回していない矩形。 */
+function rotatedBounds(cx: number, cy: number, w: number, h: number, rot: number) {
+  const r = (rot * Math.PI) / 180;
+  const bw = Math.abs(w * Math.cos(r)) + Math.abs(h * Math.sin(r));
+  const bh = Math.abs(w * Math.sin(r)) + Math.abs(h * Math.cos(r));
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
+
+/** 図形がキャンバスの上で占める範囲（回転込み）。F キーで合わせる先。 */
+function shapeCanvasBounds(s: { pos_x: number; pos_y: number; width: number; height: number; rotation: number }) {
+  return rotatedBounds(s.pos_x + s.width / 2, s.pos_y + s.height / 2, s.width, s.height, s.rotation || 0);
+}
+
+/** 図形の中の部品（図形の左上からの枠）が、キャンバスの上で占める範囲。 */
+function partCanvasBounds(
+  s: { pos_x: number; pos_y: number; width: number; height: number; rotation: number },
+  f: { x: number; y: number; w: number; h: number; rot: number }
+) {
+  const r = ((s.rotation || 0) * Math.PI) / 180;
+  const dx = f.x + f.w / 2 - s.width / 2;
+  const dy = f.y + f.h / 2 - s.height / 2;
+  const cx = s.pos_x + s.width / 2 + dx * Math.cos(r) - dy * Math.sin(r);
+  const cy = s.pos_y + s.height / 2 + dx * Math.sin(r) + dy * Math.cos(r);
+  return rotatedBounds(cx, cy, f.w, f.h, (s.rotation || 0) + f.rot);
+}
+import type { Editor } from "@tiptap/react";
+import { ShapeEditRibbon } from "./ui/ShapeEditRibbon";
 import { ContextMenu, menuSig, menuTitle, withMenuChrome, type MenuItem, type MenuState } from "./ui/ContextMenu";
 import { PromptDialog } from "./ui/PromptDialog";
 import { FilterDialog } from "./ui/FilterDialog";
@@ -101,6 +153,7 @@ import {
   buildObjectMenu,
   buildShapeMenu,
   type MenuActions,
+  buildLineMenu,
 } from "./ui/menuBuilder";
 import { IconText } from "./ui/icons";
 import "./App.css";
@@ -158,6 +211,9 @@ function App() {
   const [objects, setObjects] = useState<VirtualBodyInfo[]>([]);
   const [notes, setNotes] = useState<NoteInfo[]>([]);
   const [shapes, setShapes] = useState<ShapeInfo[]>([]);
+  // 図形どうしをつなぐ線（shapes 表の kind="line"）。図形の当たり・仲間の判定に混ざらない
+  // よう、図形とは別の状態で持つ（選択は図形の選択の中に id で混ぜる）。
+  const [lines, setLines] = useState<ShapeInfo[]>([]);
   // v1.3 メモ①: カンバス左下に表示するアプリバージョン。
   const [appVersion, setAppVersion] = useState("");
   const [theme, setTheme] = useState<string>(() => localStorage.getItem("texos-theme") ?? "midnight");
@@ -431,6 +487,15 @@ function App() {
   const pendingLauncherScanRef = useRef<{ x: number; y: number } | null>(null);
   const shapesRef = useRef<ShapeInfo[]>([]);
   shapesRef.current = shapes;
+  const linesRef = useRef<ShapeInfo[]>([]);
+  linesRef.current = lines;
+  // 範囲選択に入った線（中身は線の処理を定義したあとで入れる）。
+  const lineHitsRef = useRef<(rect: { x: number; y: number; w: number; h: number }) => string[]>(() => []);
+  // 図形のまとめて複製（貼り付け・Ctrl+C は先に定義されるので、参照で後から入れる）。
+  const pasteShapeClipRef = useRef<(canvasX: number, canvasY: number, text: string) => Promise<boolean>>(async () => false);
+  const copyShapesToClipRef = useRef<() => boolean>(() => false);
+  // 段階3: 図形の中を編集中に落としたファイルを、画像の部品として入れる（入れたら true）。
+  const dropIntoShapeRef = useRef<(paths: string[], canvasX: number, canvasY: number) => Promise<boolean>>(async () => false);
   const notesRef = useRef<NoteInfo[]>([]);
   notesRef.current = notes;
   const relationsRef = useRef<RelationInfo[]>([]);
@@ -503,7 +568,7 @@ function App() {
     handleClearSelection,
     handleCardSelectOnly,
     handleNoteSelectOnly,
-  } = useSelection({ objectsRef, notesRef, shapesRef, measuredNoteSize, measuredCardSize });
+  } = useSelection({ objectsRef, notesRef, shapesRef, measuredNoteSize, measuredCardSize, lineHitsRef });
 
   const refresh = useCallback(async () => {
     try {
@@ -537,7 +602,24 @@ function App() {
       setObjects((prev) => keepSame(prev, items));
       setRelations((prev) => keepSame(prev, rels));
       setNotes((prev) => keepSame(prev, ns));
-      setShapes((prev) => keepSame(prev, shps));
+      const boxShapes = shps.filter((sh) => sh.kind !== LINE_KIND);
+      setShapes((prev) => keepSame(prev, boxShapes));
+      setLines((prev) => keepSame(prev, shps.filter((sh) => sh.kind === LINE_KIND)));
+      // 図形の表現力 段階1 §6.4: 当たり判定の多角形を Rust 側（MCP）へ渡す。形・大きさ・
+      // 向きが保存時と違う図形だけ書き直す（形の計算は presets.ts にしかないため）。
+      for (const sh of boxShapes) {
+        const key = shapeHitKey(sh);
+        let stale = true;
+        try {
+          stale = !sh.hit || JSON.parse(sh.hit).key !== key;
+        } catch {
+          /* 壊れていれば書き直す */
+        }
+        if (stale) {
+          const pts = JSON.parse(hitPolygonJson(sh.kind, sh.width, sh.height, sh.rotation));
+          invoke("set_shape_hit", { id: sh.id, hit: JSON.stringify({ key, pts }) }).catch(() => {});
+        }
+      }
       // Restore expansion state from the saved per-object flags.
       const exp = items.filter((o) => o.expanded).map((o) => o.id);
       setExpanded((prev) =>
@@ -676,7 +758,7 @@ function App() {
     resetStacks,
     loadStacks,
     clearHistory,
-  } = useUndo({ objectsRef, notesRef, shapesRef, setObjects, setNotes, setShapes, refresh });
+  } = useUndo({ objectsRef, notesRef, shapesRef, setObjects, setNotes, setShapes, linesRef, setLines, refresh });
 
   // v1.11 MCP 接続: エージェントが加えた変更を面へ反映する。同じプロジェクトを開いているときだけ、
   // UI 操作と同じ UNDO 記録を積み（作成→削除・移動→元の位置・切断→復活）、結果カードは緑シグナル。
@@ -737,6 +819,7 @@ function App() {
       setRelations([]);
       setNotes([]);
       setShapes([]);
+      setLines([]);
       setView(null);
     }
   }, [project, refresh, resetStacks, loadStacks]);
@@ -857,6 +940,7 @@ function App() {
 
   const handleDropFiles = useCallback(
     async (paths: string[], canvasX: number, canvasY: number) => {
+      if (await dropIntoShapeRef.current(paths, canvasX, canvasY)) return;
       // v1.4: ドロップポイントの上に落とされたら取り込みではなく「投入」。
       // 入口の窓を入れ替え、下流のパイプラインを末端まで自動実行する。
       const dropCard = objectsRef.current.find(
@@ -965,7 +1049,8 @@ function App() {
   const cardCenterInShape = useCallback((x: number, y: number, s: ShapeInfo) => {
     const cx = x + CARD_W / 2;
     const cy = y + CARD_H / 2;
-    return cx >= s.pos_x && cx <= s.pos_x + s.width && cy >= s.pos_y && cy <= s.pos_y + s.height;
+    // 図形の表現力 段階1 §2.4: 外枠ではなく実際の形で判定する。
+    return pointInShape(s, cx, cy);
   }, []);
   // 移動がロックを破る（メンバーの中心がロック図形の外で終わる）なら、その図形を返す。
   // v1.5.6 実機FB: 対象はそのカードが**所属する**ロック図形だけ（幾何の偶然の重なりは無関係）。
@@ -992,8 +1077,7 @@ function App() {
       const cy = newY + sz.h / 2;
       for (const s of shapesRef.current) {
         if (!s.locked || !s.members.includes(noteId)) continue;
-        if (!(cx >= s.pos_x && cx <= s.pos_x + s.width && cy >= s.pos_y && cy <= s.pos_y + s.height))
-          return s;
+        if (!pointInShape(s, cx, cy)) return s;
       }
       return null;
     },
@@ -4571,6 +4655,8 @@ function App() {
           if (res.id) pushUndo([{ kind: "delete", ids: [res.id] }]);
           await refresh();
           if (linkFrom && res.id) await linkNewNode(linkFrom, res.id);
+        } else if (res.kind === "text" && res.text && (await pasteShapeClipRef.current(canvasX, canvasY, res.text))) {
+          // Ctrl+C で覚えた図形を貼った。
         } else if (res.kind === "text" && res.text) {
           const t = res.text.trim();
           let vid: string;
@@ -4862,7 +4948,19 @@ function App() {
       if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;
       if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
-        if (selectedRef.current.size || selectedNotesRef.current.size) {
+        // 図形の中を編集中: 選んだ画像・文書の部品があればそれに、無ければその図形に合わせる。
+        const ed = shapeEditingRef.current;
+        if (ed) {
+          const s = shapesRef.current.find((x) => x.id === ed.shapeId);
+          if (s) {
+            const el = parseContent(s.content)?.children.find((x) => x.id === ed.elementId);
+            // 部品は大きく見たいので、寄る上限を上げる（文書の字が読める大きさまで）。
+            const part = el && isPictureElement(el) && el.frame.mode === "abs";
+            canvasApi.current?.fitTo(part ? partCanvasBounds(s, el.frame as ImgFrame) : shapeCanvasBounds(s), part ? 8 : 1.5);
+            return;
+          }
+        }
+        if (selectedRef.current.size || selectedNotesRef.current.size || selectedShapesRef.current.size) {
           canvasApi.current?.fitSelection();
         } else {
           canvasApi.current?.fitAll();
@@ -4906,6 +5004,12 @@ function App() {
       // チャット応答などパネル内で意図的に選択した状態。カードが選択中でも奪わず標準コピーに任せる。
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed && sel.toString()) return;
+      if (shapeEditingRef.current) return;
+      // 図形か線を選んでいれば、図形（と一緒に選んだカード・コメント）をまとめて覚える。
+      if (copyShapesToClipRef.current()) {
+        e.preventDefault();
+        return;
+      }
       const ids = [...selectedRef.current];
       if (!ids.length) return; // 選択がなければブラウザ標準コピーに任せる
       e.preventDefault();
@@ -4922,7 +5026,7 @@ function App() {
     return objectsRef.current.filter((o) => {
       const cx = o.pos_x + CARD_W / 2;
       const cy = o.pos_y + CARD_H / 2;
-      return cx >= s.pos_x && cx <= s.pos_x + s.width && cy >= s.pos_y && cy <= s.pos_y + s.height;
+      return pointInShape(s, cx, cy);
     });
   }, []);
 
@@ -4931,7 +5035,7 @@ function App() {
       const sz = measuredNoteSize(n);
       const cx = n.pos_x + sz.w / 2;
       const cy = n.pos_y + sz.h / 2;
-      return cx >= s.pos_x && cx <= s.pos_x + s.width && cy >= s.pos_y && cy <= s.pos_y + s.height;
+      return pointInShape(s, cx, cy);
     });
   }, []);
 
@@ -4958,8 +5062,26 @@ function App() {
 
   const handleShapeAdd = useCallback(
     async (kind: string, canvasX: number, canvasY: number) => {
-      const size =
-        kind === "arrow" ? { width: 280, height: 110 } : { width: 360, height: 250 };
+      // 図形の表現力 段階1 §2.2: 大きさはプリセットの既定。フローチャートの部品は中央の
+      // 文字の部品を最初から入れておく（すぐ書き始められるように）。
+      if (kind === LINE_KIND) {
+        // 図形をつなぐ線: 宙に置いた横向きの矢印。端を図形までドラッグするとつながる。
+        try {
+          const geom = JSON.stringify(newFreeLine(canvasX, canvasY));
+          const vid = await invoke<string>("create_shape", { kind, x: canvasX, y: canvasY, width: 0, height: 0, content: null, geom });
+          pushUndo([{ kind: "deleteShapes", ids: [vid] }]);
+          await refresh();
+          setSelected(new Set());
+          setSelectedNotes(new Set());
+          setSelectedShapes(new Set([vid]));
+        } catch (e) {
+          console.error("create line failed", e);
+        }
+        return;
+      }
+      const preset = presetOf(kind);
+      const size = { width: preset.defaultSize[0], height: preset.defaultSize[1] };
+      const content = preset.withText ? JSON.stringify(contentWithText(true)) : null;
       let x = canvasX, y = canvasY, w = size.width, h = size.height;
       // v1.4.25 ⑤: スナップ中は対角（左上・右下）を格子に乗せて生む。
       if (shapeSnap) {
@@ -4970,7 +5092,7 @@ function App() {
         h = Math.max(g, Math.round((y + h) / g) * g - y);
       }
       try {
-        const vid = await invoke<string>("create_shape", { kind, x, y, width: w, height: h });
+        const vid = await invoke<string>("create_shape", { kind, x, y, width: w, height: h, content });
         pushUndo([{ kind: "deleteShapes", ids: [vid] }]);
         await refresh();
       } catch (e) {
@@ -5008,22 +5130,40 @@ function App() {
   // v1.4.23 ③: 選択部（カード＋コメント）を囲む角丸四角を新規作成し、図形を選択状態に
   // する（カード側の選択は維持）。ステップ①の分離モードと組み合わせて、混在した密集地でも
   // 「選択 → 囲む → 図形ドラッグ」で選択だけを新グループとして引き出せる。
-  const handleShapeAroundSelection = useCallback(async () => {
+  // kind: 囲む形（既定は角丸四角）。選んだ図形も囲み、新しい図形はそれらの後ろに置く。
+  const handleShapeAroundSelection = useCallback(async (kind: string = "rect") => {
     const selCards = objectsRef.current.filter((o) => selectedRef.current.has(o.id));
     const selNs = notesRef.current.filter((n) => selectedNotesRef.current.has(n.id));
-    if (!selCards.length && !selNs.length) return;
+    // 線（つなぐ線）は形ではないので範囲に入れない（つないだ図形を囲めば中に入る）。
+    const selShs = shapesRef.current.filter((sh) => selectedShapesRef.current.has(sh.id) && sh.kind !== LINE_KIND);
+    if (!selCards.length && !selNs.length && !selShs.length) return;
     const boxes = [
       ...selCards.map((o) => ({ x: o.pos_x, y: o.pos_y, ...measuredCardSize(o.id) })),
       ...selNs.map((n) => {
         const sz = measuredNoteSize(n);
         return { x: n.pos_x, y: n.pos_y, w: sz.w, h: sz.h };
       }),
+      ...selShs.map((sh) => shapeCanvasBounds(sh)),
     ];
     const pad = 28;
     let minX = Math.min(...boxes.map((b) => b.x)) - pad;
     let minY = Math.min(...boxes.map((b) => b.y)) - pad;
     let maxX = Math.max(...boxes.map((b) => b.x + b.w)) + pad;
     let maxY = Math.max(...boxes.map((b) => b.y + b.h)) + pad;
+    // 楕円・ひし形・星などは角が欠けるので、形の中の範囲（inset）に選択が収まる大きさにする。
+    {
+      const preset = presetOf(kind);
+      const bw = maxX - minX, bh = maxY - minY;
+      const i1 = preset.inset(bw, bh);
+      const W = i1.w > 1 ? (bw * bw) / i1.w : bw;
+      const H = i1.h > 1 ? (bh * bh) / i1.h : bh;
+      const i2 = preset.inset(W, H);
+      const ox = i2.x + (i2.w - bw) / 2, oy = i2.y + (i2.h - bh) / 2;
+      minX -= ox;
+      minY -= oy;
+      maxX = minX + W;
+      maxY = minY + H;
+    }
     // v1.4.25 ⑤: スナップ中は外側方向へ丸めて格子に乗せる（選択部を必ず包含したまま）。
     if (shapeSnap) {
       const g = SHAPE_GRID;
@@ -5034,12 +5174,16 @@ function App() {
     }
     try {
       const vid = await invoke<string>("create_shape", {
-        kind: "rect",
+        kind,
         x: Math.round(minX),
         y: Math.round(minY),
         width: Math.round(maxX - minX),
         height: Math.round(maxY - minY),
       });
+      // 囲んだ図形より後ろへ（前にあると中の図形を覆ってしまう）。
+      if (selShs.length) {
+        await invoke("set_shape_z", { id: vid, z: Math.min(...selShs.map((sh) => sh.z_order)) - 1 });
+      }
       pushUndo([{ kind: "deleteShapes", ids: [vid] }]);
       await refresh();
       setSelectedShapes(new Set([vid])); // カード・コメントの選択はそのまま維持
@@ -5076,6 +5220,9 @@ function App() {
         await applyShapeGeoms([{ id, x, y, w, h, rot: s.rotation }]);
       } catch (e) {
         console.error("update_shape_geom failed", e);
+      } finally {
+        // ドラッグ中の仮の形を消す（保存した形が state に入ったあと）。
+        setLiveRects([[id, null]]);
       }
     },
     [pushUndo, applyShapeGeoms, cardCenterInShape]
@@ -5088,6 +5235,9 @@ function App() {
     (id: string) => {
       const s = shapesRef.current.find((sh) => sh.id === id);
       if (!s) return;
+      // 2段目: 選んである図形をもう一度クリックすると、線でつながったものまで広げる。
+      // 全部選んである時のクリックは1段目（その図形だけ）へ戻る。
+      if (selectedShapesRef.current.has(id) && selectConnectedRef.current(id, true)) return;
       const group = growShapeGroup([s]);
       const cards = new Set<string>();
       const notes = new Set<string>();
@@ -5187,10 +5337,13 @@ function App() {
         const el = document.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(nid)}"]`);
         if (el) el.style.transform = `translate(${st.x + dx}px, ${st.y + dy}px)`;
       });
-      drag.shapeStarts.forEach((st, sid) => {
-        const el = document.querySelector<HTMLElement>(`[data-shape-id="${CSS.escape(sid)}"]`);
-        if (el) el.style.transform = `translate(${st.x + dx}px, ${st.y + dy}px) rotate(${st.rot}deg)`;
-      });
+      // 一緒に動く図形は仮の位置で描く（線もそれに合わせて描き直る）。
+      setLiveRects(
+        [...drag.shapeStarts.entries()].flatMap(([sid, st]) => {
+          const sh = shapesRef.current.find((x) => x.id === sid);
+          return sh ? [[sid, { x: st.x + dx, y: st.y + dy, w: sh.width, h: sh.height }] as [string, LiveRect]] : [];
+        })
+      );
       // 図形に乗ったカード/付箋の矢印も同時に追従（v1.4.17）。
       const movedNodes = new Map<string, { x: number; y: number }>();
       drag.cardStarts.forEach((st, oid) => movedNodes.set(oid, { x: st.x + dx, y: st.y + dy }));
@@ -5233,6 +5386,8 @@ function App() {
             await applyShapeGeoms(shapeGeoms);
           } catch (e) {
             console.error("shape group move failed", e);
+          } finally {
+            setLiveRects(shapeGeoms.map((g) => [g.id, null] as [string, null]));
           }
         })();
       }
@@ -5240,23 +5395,566 @@ function App() {
     [cardsOnShape, notesOnShape, growShapeGroup, pushUndo, applyObjectMoves, applyNoteMoves, applyShapeGeoms, redrawArrowsFor, cardCenterInShape]
   );
 
-  const handleShapeDelete = useCallback(
-    async (id: string) => {
+  // 図形・線を消す。図形を消すと、その図形につながった線も一緒に消える（Ctrl+Z で一緒に戻る）。
+  const deleteShapesAndLines = useCallback(
+    async (ids: string[]) => {
+      const gone = new Set(ids);
+      for (const l of linesRef.current) {
+        const g = parseLineGeom(l.geom);
+        if (g && ((g.a.shape && gone.has(g.a.shape)) || (g.b.shape && gone.has(g.b.shape)))) gone.add(l.id);
+      }
+      const done: string[] = [];
+      for (const id of gone) {
+        try {
+          await invoke("delete_shape", { id });
+          done.push(id);
+        } catch (e) {
+          console.error("delete_shape failed", e);
+        }
+      }
+      if (!done.length) return;
+      pushUndo([{ kind: "restoreShapes", ids: done }]);
+      const d = new Set(done);
+      setSelectedShapes((prev) => {
+        if (![...prev].some((x) => d.has(x))) return prev;
+        return new Set([...prev].filter((x) => !d.has(x)));
+      });
+      setShapes((prev) => prev.filter((s) => !d.has(s.id)));
+      setLines((prev) => prev.filter((l) => !d.has(l.id)));
+    },
+    [pushUndo]
+  );
+
+  const handleShapeDelete = useCallback((id: string) => deleteShapesAndLines([id]), [deleteShapesAndLines]);
+
+  // --- 図形のまとめて複製（コピー＆ペースト・Ctrl+ドラッグ・Ctrl+D） ----------------
+
+  /** 写すものの一覧。線は「選んだ線」と「両端とも写す図形につながった線」。 */
+  type ShapeCopySet = { shapes: string[]; lines: string[]; cards: string[]; notes: string[] };
+
+  /** 今の選択から写すものを集める（図形か線を選んでいなければ null）。 */
+  const copySetFromSelection = useCallback((): ShapeCopySet | null => {
+    const sel = selectedShapesRef.current;
+    const base = shapesRef.current.filter((sh) => sel.has(sh.id));
+    const selLines = linesRef.current.filter((l) => sel.has(l.id)).map((l) => l.id);
+    if (!base.length && !selLines.length) return null;
+    const shapeIds = new Set(growShapeGroup(base).keys());
+    const lineIds = new Set(selLines);
+    for (const l of linesRef.current) {
+      const g = parseLineGeom(l.geom);
+      if (g?.a.shape && g.b.shape && shapeIds.has(g.a.shape) && shapeIds.has(g.b.shape)) lineIds.add(l.id);
+    }
+    return {
+      shapes: [...shapeIds],
+      lines: [...lineIds],
+      cards: objectsRef.current.filter((o) => selectedRef.current.has(o.id)).map((o) => o.id),
+      notes: notesRef.current.filter((n) => selectedNotesRef.current.has(n.id)).map((n) => n.id),
+    };
+  }, [growShapeGroup]);
+
+  /** 1つの図形から写すもの（その図形と子の図形・上のカードとコメント・間の線）。 */
+  const copySetForShape = useCallback(
+    (id: string): ShapeCopySet | null => {
+      const s = shapesRef.current.find((sh) => sh.id === id);
+      if (!s) return null;
+      const group = [...growShapeGroup([s]).values()];
+      const ids = new Set(group.map((g) => g.id));
+      const lines = linesRef.current
+        .filter((l) => {
+          const g = parseLineGeom(l.geom);
+          return !!(g?.a.shape && g.b.shape && ids.has(g.a.shape) && ids.has(g.b.shape));
+        })
+        .map((l) => l.id);
+      const cards = new Set<string>();
+      const notes = new Set<string>();
+      for (const sh of group) {
+        cardsOnShape(sh).forEach((o) => cards.add(o.id));
+        notesOnShape(sh).forEach((n) => notes.add(n.id));
+      }
+      return { shapes: [...ids], lines, cards: [...cards], notes: [...notes] };
+    },
+    [growShapeGroup, cardsOnShape, notesOnShape]
+  );
+
+  /** 写すものを囲む矩形（線は今の折れ線の点で数える）。 */
+  const copySetBounds = useCallback((set: ShapeCopySet) => {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    const add = (x: number, y: number, w = 0, h = 0) => {
+      x1 = Math.min(x1, x);
+      y1 = Math.min(y1, y);
+      x2 = Math.max(x2, x + w);
+      y2 = Math.max(y2, y + h);
+    };
+    for (const sh of shapesRef.current) if (set.shapes.includes(sh.id)) add(sh.pos_x, sh.pos_y, sh.width, sh.height);
+    const byId = lineShapeMap(shapesRef.current);
+    for (const l of linesRef.current) {
+      if (!set.lines.includes(l.id)) continue;
+      const g = parseLineGeom(l.geom);
+      if (g) linePoints(g, byId).forEach((p) => add(p.x, p.y));
+    }
+    for (const o of objectsRef.current) if (set.cards.includes(o.id)) add(o.pos_x, o.pos_y, ...Object.values(measuredCardSize(o.id)) as [number, number]);
+    for (const n of notesRef.current) if (set.notes.includes(n.id)) {
+      const z = measuredNoteSize(n);
+      add(n.pos_x, n.pos_y, z.w, z.h);
+    }
+    return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+  }, [measuredCardSize, measuredNoteSize]);
+
+  /** 写して dx, dy ずらして置き、写したものを選ぶ。取り消しは1回で全部消える。 */
+  const pasteCopySet = useCallback(
+    async (set: ShapeCopySet, dx: number, dy: number) => {
+      if (editLock.status?.mode === "view") return;
       try {
-        await invoke("delete_shape", { id });
-        pushUndo([{ kind: "restoreShapes", ids: [id] }]);
-        setSelectedShapes((prev) => {
-          if (!prev.has(id)) return prev;
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        setShapes((prev) => prev.filter((s) => s.id !== id));
+        const cardMap: Record<string, string> = {};
+        for (const id of set.cards) {
+          const o = objectsRef.current.find((x) => x.id === id);
+          if (!o) continue;
+          const vid = await invoke<string>("duplicate_virtual", { id });
+          await invoke("move_object", { id: vid, x: o.pos_x + dx, y: o.pos_y + dy });
+          cardMap[id] = vid;
+        }
+        const res = await invoke<{ shapes: Record<string, string>; notes: Record<string, string>; relations: number[] }>(
+          "duplicate_shape_group",
+          { shapes: [...set.shapes, ...set.lines], notes: set.notes, cardMap, dx, dy }
+        );
+        const newCards = Object.values(cardMap);
+        const newNotes = Object.values(res.notes);
+        const newShapes = Object.values(res.shapes);
+        pushUndo([
+          { kind: "deleteRelations", ids: res.relations },
+          { kind: "delete", ids: newCards },
+          { kind: "deleteNotes", ids: newNotes },
+          { kind: "deleteShapes", ids: newShapes },
+        ].filter((a) => a.ids.length) as UndoAction[]);
+        if (newCards.length) setTouched((prev) => new Set([...prev, ...newCards]));
+        await refresh();
+        setSelected(new Set(newCards));
+        setSelectedNotes(new Set(newNotes));
+        setSelectedShapes(new Set(newShapes));
       } catch (e) {
-        console.error("delete_shape failed", e);
+        console.error("duplicate shapes failed", e);
+      }
+    },
+    [pushUndo, refresh, editLock.status?.mode]
+  );
+
+  // Ctrl+C で覚えた図形（アプリの中のクリップボード）。OS のクリップボードには目印の文字を
+  // 書き、Ctrl+V で同じ文字が戻ってきた時だけ図形を貼る（その後ほかの物をコピーしたら、
+  // そちらが貼られる）。
+  const shapeClipRef = useRef<{ marker: string; set: ShapeCopySet; box: { x: number; y: number; w: number; h: number } } | null>(null);
+  const copyShapesToClip = useCallback((): boolean => {
+    const set = copySetFromSelection();
+    if (!set) return false;
+    const box = copySetBounds(set);
+    if (!box) return false;
+    const n = set.shapes.length + set.lines.length;
+    const marker = `TexoS の図形 ${n} 個（${Date.now().toString(36)}）`;
+    shapeClipRef.current = { marker, set, box };
+    void navigator.clipboard.writeText(marker).catch((e) => console.error("clipboard write failed", e));
+    return true;
+  }, [copySetFromSelection, copySetBounds]);
+  copyShapesToClipRef.current = copyShapesToClip;
+  // Ctrl+V で戻ってきた文字が目印なら、覚えた図形を貼る（左上を貼る位置へ）。
+  pasteShapeClipRef.current = async (canvasX, canvasY, text) => {
+    const clip = shapeClipRef.current;
+    if (!clip || text !== clip.marker) return false;
+    await pasteCopySet(clip.set, Math.round(canvasX - clip.box.x), Math.round(canvasY - clip.box.y));
+    return true;
+  };
+
+  // Ctrl+ドラッグ（図形）: 離した所に写しを作る。図形が選択の中なら選択をまるごと、
+  // そうでなければその図形と上のカードを写す。ドラッグ中は写す範囲の枠を出す。
+  const cloneDragRef = useRef<{ set: ShapeCopySet; box: { x: number; y: number; w: number; h: number } } | null>(null);
+  const handleShapeCloneDrag = useCallback(
+    (id: string, dx: number, dy: number, done: boolean) => {
+      let cd = cloneDragRef.current;
+      if (!cd) {
+        const set =
+          selectedShapesRef.current.has(id) ? copySetFromSelection() ?? copySetForShape(id) : copySetForShape(id);
+        const box = set && copySetBounds(set);
+        if (!set || !box) return;
+        cd = { set, box };
+        cloneDragRef.current = cd;
+      }
+      if (!done) {
+        setLiveRects([[CLONE_GHOST_ID, { x: cd.box.x + dx, y: cd.box.y + dy, w: cd.box.w, h: cd.box.h }]]);
+        return;
+      }
+      cloneDragRef.current = null;
+      setLiveRects([[CLONE_GHOST_ID, null]]);
+      void pasteCopySet(cd.set, Math.round(dx), Math.round(dy));
+    },
+    [copySetFromSelection, copySetForShape, copySetBounds, pasteCopySet]
+  );
+
+  // --- 図形どうしをつなぐ線 ---------------------------------------------------
+
+  /** 線の端・矢尻・見た目・文字を変えて保存する（取り消しを1回積む）。 */
+  const updateLine = useCallback(
+    async (id: string, patch: { geom?: LineGeom; stroke?: string | null; label?: string }, undo = true) => {
+      const l = linesRef.current.find((x) => x.id === id);
+      if (!l) return;
+      const geom = patch.geom ? JSON.stringify(patch.geom) : l.geom ?? JSON.stringify(newFreeLine(0, 0));
+      const stroke = patch.stroke !== undefined ? patch.stroke : l.stroke;
+      const label = patch.label !== undefined ? patch.label : l.label;
+      if (undo) pushUndo([{ kind: "line", id, geom: l.geom ?? geom, stroke: l.stroke, label: l.label }]);
+      setLines((prev) => prev.map((x) => (x.id === id ? { ...x, geom, stroke, label } : x)));
+      try {
+        await invoke("set_shape_line", { id, geom, stroke, label });
+      } catch (e) {
+        console.error("set_shape_line failed", e);
       }
     },
     [pushUndo]
+  );
+
+  const handleLineUpdate = useCallback(
+    (id: string, patch: { head?: "end" | "start" | "none"; route?: "elbow" | "straight"; stroke?: string | null }) => {
+      const l = linesRef.current.find((x) => x.id === id);
+      const g = l && parseLineGeom(l.geom);
+      if (!g) return;
+      void updateLine(id, {
+        ...(patch.head || patch.route ? { geom: { ...g, ...(patch.head ? { head: patch.head } : {}), ...(patch.route ? { route: patch.route } : {}) } } : {}),
+        ...(patch.stroke !== undefined ? { stroke: patch.stroke } : {}),
+      });
+    },
+    [updateLine]
+  );
+
+  const handleLineLabel = useCallback(
+    (id: string) => {
+      if (editLock.status?.mode === "view") return;
+      const l = linesRef.current.find((x) => x.id === id);
+      if (!l) return;
+      setPrompt({
+        title: "線に添える文字（空にすると消えます）",
+        initial: l.label,
+        onConfirm: (label) => void updateLine(id, { label }),
+      });
+    },
+    [updateLine, editLock.status?.mode]
+  );
+
+  /** 線でつながった図形と線を選ぶ。toggle=true は「もう一度クリック」: 広げる余地が無ければ false。 */
+  const selectConnected = useCallback(
+    (id: string, toggle = false): boolean => {
+      const all = linesRef.current.flatMap((l) => {
+        const g = parseLineGeom(l.geom);
+        return g ? [{ id: l.id, g }] : [];
+      });
+      const isLine = linesRef.current.some((l) => l.id === id);
+      const c = connectedSet(isLine ? [] : [id], isLine ? [id] : [], all);
+      const ids = [...c.shapes, ...c.lines];
+      if (toggle) {
+        const sel = selectedShapesRef.current;
+        if (ids.length <= 1 || ids.every((x) => sel.has(x))) return false;
+      }
+      const boxes = shapesRef.current.filter((sh) => c.shapes.has(sh.id));
+      const group = growShapeGroup(boxes);
+      const cards = new Set<string>();
+      const notes = new Set<string>();
+      for (const sh of group.values()) {
+        cardsOnShape(sh).forEach((o) => cards.add(o.id));
+        notesOnShape(sh).forEach((n) => notes.add(n.id));
+      }
+      setSelectedShapes(new Set([...group.keys(), ...c.lines]));
+      setSelected(cards);
+      setSelectedNotes(notes);
+      return true;
+    },
+    [growShapeGroup, cardsOnShape, notesOnShape]
+  );
+  const selectConnectedRef = useRef(selectConnected);
+  selectConnectedRef.current = selectConnected;
+
+  /** 線の端を置く先: つなぎ口の近く → その口、図形の中 → その図形（向きは自動）、ほか → 宙。 */
+  const lineEndAt = useCallback((x: number, y: number, exclude?: string): LineEnd => {
+    const scale = transformRef.current.scale || 1;
+    const near = 14 / scale;
+    const list = [...shapesRef.current].sort((a, b) => b.z_order - a.z_order);
+    for (const sh of list) {
+      if (sh.id === exclude) continue;
+      const ls = { id: sh.id, kind: sh.kind, x: sh.pos_x, y: sh.pos_y, w: sh.width, h: sh.height, rot: sh.rotation };
+      for (const side of ["t", "r", "b", "l"] as const) {
+        const p = sidePoint(ls, side);
+        if (Math.hypot(p.x - x, p.y - y) <= near) return { shape: sh.id, side, x, y };
+      }
+    }
+    for (const sh of list) {
+      if (sh.id !== exclude && pointInShape(sh, x, y)) return { shape: sh.id, side: "auto", x, y };
+    }
+    return { x, y };
+  }, []);
+
+  // 選んだ図形のつなぎ口からドラッグ → 新しい線。
+  const handleStartConnect = useCallback(
+    (shapeId: string, side: "t" | "r" | "b" | "l", e: React.MouseEvent) => {
+      if (editLock.status?.mode === "view") return;
+      const p0 = screenToCanvas(transformRef.current, e.clientX, e.clientY);
+      const a: LineEnd = { shape: shapeId, side, x: p0.x, y: p0.y };
+      let b: LineEnd = { x: p0.x, y: p0.y };
+      let moved = false;
+      const onMove = (me: globalThis.MouseEvent) => {
+        const cp = screenToCanvas(transformRef.current, me.clientX, me.clientY);
+        if (Math.hypot(cp.x - p0.x, cp.y - p0.y) > 6) moved = true;
+        b = lineEndAt(cp.x, cp.y, shapeId);
+        setDraftLine({ v: 1, a, b, head: "end", route: "elbow" } satisfies LineGeom);
+      };
+      const onUp = async () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        setDraftLine(null);
+        if (!moved) return;
+        const geom: LineGeom = { v: 1, a, b, head: "end", route: "elbow" };
+        try {
+          const vid = await invoke<string>("create_shape", {
+            kind: LINE_KIND, x: p0.x, y: p0.y, width: 0, height: 0, content: null, geom: JSON.stringify(geom),
+          });
+          pushUndo([{ kind: "deleteShapes", ids: [vid] }]);
+          await refresh();
+          setSelected(new Set());
+          setSelectedNotes(new Set());
+          setSelectedShapes(new Set([vid]));
+        } catch (err) {
+          console.error("create line failed", err);
+        }
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [lineEndAt, pushUndo, refresh, editLock.status?.mode]
+  );
+
+  // 線の端（選んだ線の四角）をドラッグ → つなぎ先を変える／宙に置く。
+  const handleLineEndDown = useCallback(
+    (id: string, end: "a" | "b", e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (editLock.status?.mode === "view") return;
+      const l = linesRef.current.find((x) => x.id === id);
+      const g0 = l && parseLineGeom(l.geom);
+      if (!g0) return;
+      const other = end === "a" ? g0.b.shape : g0.a.shape;
+      let g = g0;
+      let moved = false;
+      const onMove = (me: globalThis.MouseEvent) => {
+        const cp = screenToCanvas(transformRef.current, me.clientX, me.clientY);
+        moved = true;
+        g = { ...g0, [end]: lineEndAt(cp.x, cp.y, other) };
+        setLiveLines([[id, g]]);
+      };
+      const onUp = async () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        if (moved) await updateLine(id, { geom: g });
+        setLiveLines([[id, null]]);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [lineEndAt, updateLine, editLock.status?.mode]
+  );
+
+  // 線をクリック: 1回目はその線だけ、選んである線をもう一度でつながったものまで。
+  // 宙に置いた端は、線をドラッグすると一緒に動く（図形につながった端は動かない）。
+  const handleLineMouseDown = useCallback(
+    (id: string, e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        handleShapeToggleSelect(id);
+        return;
+      }
+      const l = linesRef.current.find((x) => x.id === id);
+      const g0 = l && parseLineGeom(l.geom);
+      if (!g0) return;
+      const wasSelected = selectedShapesRef.current.has(id);
+      const live = new Set(shapesRef.current.map((s) => s.id));
+      const freeA = !(g0.a.shape && live.has(g0.a.shape));
+      const freeB = !(g0.b.shape && live.has(g0.b.shape));
+      const canDrag = editLock.status?.mode !== "view" && (freeA || freeB);
+      const sx = e.clientX, sy = e.clientY;
+      let moved = false;
+      let g = g0;
+      const onMove = (me: globalThis.MouseEvent) => {
+        if (!canDrag) return;
+        const sc = transformRef.current.scale || 1;
+        const dx = (me.clientX - sx) / sc, dy = (me.clientY - sy) / sc;
+        if (!moved && Math.hypot(dx, dy) < 3) return;
+        if (!moved) {
+          moved = true;
+          if (!wasSelected) {
+            setSelected(new Set());
+            setSelectedNotes(new Set());
+            setSelectedShapes(new Set([id]));
+          }
+        }
+        g = {
+          ...g0,
+          a: freeA ? { x: g0.a.x + dx, y: g0.a.y + dy } : g0.a,
+          b: freeB ? { x: g0.b.x + dx, y: g0.b.y + dy } : g0.b,
+        };
+        setLiveLines([[id, g]]);
+      };
+      const onUp = async () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        if (moved) {
+          await updateLine(id, { geom: g });
+          setLiveLines([[id, null]]);
+          return;
+        }
+        if (wasSelected && selectConnectedRef.current(id, true)) return;
+        setSelected(new Set());
+        setSelectedNotes(new Set());
+        setSelectedShapes(new Set([id]));
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [handleShapeToggleSelect, updateLine, editLock.status?.mode]
+  );
+
+  // 範囲選択: 線の折れ線がまるごと範囲に入っていれば選ぶ。
+  lineHitsRef.current = (rect) => {
+    const byId = lineShapeMap(shapesRef.current);
+    return linesRef.current
+      .filter((l) => {
+        const g = parseLineGeom(l.geom);
+        if (!g) return false;
+        return linePoints(g, byId).every(
+          (p) => p.x >= rect.x && p.y >= rect.y && p.x <= rect.x + rect.w && p.y <= rect.y + rect.h
+        );
+      })
+      .map((l) => l.id);
+  };
+
+  // 2つ以上の図形を選んだ時の「まとめた四角形」: 上の帯で一緒に動かし、四隅で一緒に拡大縮小。
+  // 図形の上のカード・コメントも一緒に動く（拡大縮小では中心の位置を比率で動かす）。
+  const handleGroupHandleDown = useCallback(
+    (handle: GroupHandle, e: React.MouseEvent) => {
+      if (editLock.status?.mode === "view") return;
+      const sel = selectedShapesRef.current;
+      const base = shapesRef.current.filter((sh) => sel.has(sh.id));
+      const B = groupBounds(base);
+      if (!B || base.length < 1) return;
+      const moving = [...growShapeGroup(base).values()];
+      const cardStarts = new Map<string, { x: number; y: number; w: number; h: number }>();
+      const noteStarts = new Map<string, { x: number; y: number; w: number; h: number }>();
+      for (const sh of moving) {
+        cardsOnShape(sh).forEach((o) => cardStarts.set(o.id, { x: o.pos_x, y: o.pos_y, ...measuredCardSize(o.id) }));
+        notesOnShape(sh).forEach((n) => noteStarts.set(n.id, { x: n.pos_x, y: n.pos_y, ...measuredNoteSize(n) }));
+      }
+      const liveIds = new Set(shapesRef.current.map((x) => x.id));
+      const lineStarts = linesRef.current.flatMap((l) => {
+        const g = parseLineGeom(l.geom);
+        if (!g || !sel.has(l.id)) return [];
+        const free = (en: LineEnd) => !(en.shape && liveIds.has(en.shape));
+        return free(g.a) || free(g.b) ? [{ id: l.id, g, fa: free(g.a), fb: free(g.b) }] : [];
+      });
+      const sx = e.clientX, sy = e.clientY;
+      let map = (x: number, y: number) => ({ x, y });
+      let k = { x: 1, y: 1 };
+      let moved = false;
+      if (handle !== "move") setLiveRects([[GROUP_FROM_ID, B]]);
+      const onMove = (me: globalThis.MouseEvent) => {
+        const sc = transformRef.current.scale || 1;
+        const dx = (me.clientX - sx) / sc, dy = (me.clientY - sy) / sc;
+        if (!moved && Math.hypot(dx, dy) < 2) return;
+        moved = true;
+        if (handle === "move") {
+          map = (x, y) => ({ x: x + dx, y: y + dy });
+          k = { x: 1, y: 1 };
+        } else {
+          // 向かいの角を止めて、つかんだ角をマウスに合わせる。
+          const west = handle === "nw" || handle === "sw";
+          const north = handle === "nw" || handle === "ne";
+          const ax = west ? B.x + B.w : B.x, ay = north ? B.y + B.h : B.y;
+          let w = Math.max(20, (west ? -1 : 1) * ((west ? B.x : B.x + B.w) + dx - ax));
+          let h = Math.max(20, (north ? -1 : 1) * ((north ? B.y : B.y + B.h) + dy - ay));
+          if (me.shiftKey) {
+            const r = Math.max(w / B.w, h / B.h);
+            w = B.w * r;
+            h = B.h * r;
+          }
+          k = { x: w / B.w, y: h / B.h };
+          const nx = west ? ax - w : ax, ny = north ? ay - h : ay;
+          map = (x, y) => ({ x: nx + (x - B.x) * k.x, y: ny + (y - B.y) * k.y });
+        }
+        setLiveRects(
+          moving.map((sh) => {
+            const p = map(sh.pos_x, sh.pos_y);
+            return [sh.id, { x: p.x, y: p.y, w: sh.width * k.x, h: sh.height * k.y }] as [string, LiveRect];
+          })
+        );
+        const movedNodes = new Map<string, { x: number; y: number }>();
+        const place = (sel2: string, id: string, st: { x: number; y: number; w: number; h: number }) => {
+          const c = map(st.x + st.w / 2, st.y + st.h / 2);
+          const p = { x: c.x - st.w / 2, y: c.y - st.h / 2 };
+          const el = document.querySelector<HTMLElement>(`[${sel2}="${CSS.escape(id)}"]`);
+          if (el) el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+          movedNodes.set(id, p);
+        };
+        cardStarts.forEach((st, id) => place("data-object-id", id, st));
+        noteStarts.forEach((st, id) => place("data-note-id", id, st));
+        redrawArrowsFor(movedNodes);
+        setLiveLines(
+          lineStarts.map(({ id, g, fa, fb }) => {
+            const mv = (en: LineEnd, f: boolean): LineEnd => (f ? { ...en, ...map(en.x, en.y) } : en);
+            return [id, { ...g, a: mv(g.a, fa), b: mv(g.b, fb) }];
+          })
+        );
+      };
+      const onUp = async () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        if (!moved) {
+          setLiveRects([[GROUP_FROM_ID, null]]);
+          return;
+        }
+        const r = (n: number) => Math.round(n);
+        const shapeGeoms = moving.map((sh) => {
+          const p = map(sh.pos_x, sh.pos_y);
+          return { id: sh.id, x: r(p.x), y: r(p.y), w: Math.max(20, r(sh.width * k.x)), h: Math.max(20, r(sh.height * k.y)), rot: sh.rotation };
+        });
+        const moveOf = (m: Map<string, { x: number; y: number; w: number; h: number }>) =>
+          [...m.entries()].map(([id, st]) => {
+            const c = map(st.x + st.w / 2, st.y + st.h / 2);
+            return { id, x: r(c.x - st.w / 2), y: r(c.y - st.h / 2) };
+          });
+        const cardMoves = moveOf(cardStarts);
+        const noteMoves = moveOf(noteStarts);
+        const lineGeoms = lineStarts.map(({ id, g, fa, fb }) => {
+          const mv = (en: LineEnd, f: boolean): LineEnd => (f ? { ...en, ...map(en.x, en.y) } : en);
+          return { id, g: { ...g, a: mv(g.a, fa), b: mv(g.b, fb) } };
+        });
+        pushUndo([
+          { kind: "objects", moves: [...cardStarts.entries()].map(([id, st]) => ({ id, x: st.x, y: st.y })) },
+          { kind: "notes", moves: [...noteStarts.entries()].map(([id, st]) => ({ id, x: st.x, y: st.y })) },
+          { kind: "shapes", geoms: moving.map((sh) => ({ id: sh.id, x: sh.pos_x, y: sh.pos_y, w: sh.width, h: sh.height, rot: sh.rotation })) },
+          ...lineStarts.flatMap(({ id }) => {
+            const l = linesRef.current.find((x) => x.id === id);
+            return l ? [{ kind: "line" as const, id, geom: l.geom ?? "", stroke: l.stroke, label: l.label }] : [];
+          }),
+        ]);
+        try {
+          await applyObjectMoves(cardMoves);
+          await applyNoteMoves(noteMoves);
+          await applyShapeGeoms(shapeGeoms);
+          for (const { id, g } of lineGeoms) await updateLine(id, { geom: g }, false);
+        } catch (err) {
+          console.error("group transform failed", err);
+        } finally {
+          clearLive();
+        }
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [growShapeGroup, cardsOnShape, notesOnShape, measuredCardSize, measuredNoteSize, redrawArrowsFor, pushUndo,
+      applyObjectMoves, applyNoteMoves, applyShapeGeoms, updateLine, editLock.status?.mode]
   );
 
   // v1.5.6 WS-M M1（§8.1）: 図形「メンバーをロック」トグル。
@@ -5378,6 +6076,604 @@ function App() {
       console.error("set_shape_style failed", e);
     }
   }, [pushUndo]);
+
+  // --- 図形の表現力 段階1（docs/図形の表現力_段階1設計_2026-12-09.md §3・§6） ---------------
+
+  // 形と線を変える。取り消しは shapeForm（変える前の形と線）。
+  const handleShapeForm = useCallback(
+    async (id: string, patch: { kind?: string; stroke?: string | null }) => {
+      const s = shapesRef.current.find((sh) => sh.id === id);
+      if (!s) return;
+      const kind = patch.kind ?? s.kind;
+      const stroke = patch.stroke === undefined ? s.stroke : patch.stroke;
+      if (kind === s.kind && stroke === s.stroke) return;
+      try {
+        pushUndo([{ kind: "shapeForm", id, shapeKind: s.kind, stroke: s.stroke }]);
+        await invoke("set_shape_form", { id, kind, stroke });
+        setShapes((prev) => prev.map((x) => (x.id === id ? { ...x, kind, stroke } : x)));
+      } catch (e) {
+        console.error("set_shape_form failed", e);
+      }
+    },
+    [pushUndo]
+  );
+
+  // 中を編集の状態。shapeId の図形の中で、elementId の文字の部品を編集している。
+  const [shapeEditing, setShapeEditing] = useState<{ shapeId: string; elementId: string | null } | null>(null);
+  const shapeEditingRef = useRef(shapeEditing);
+  shapeEditingRef.current = shapeEditing;
+  // 編集に入った時の中身（出る時に違っていれば、取り消しを1回だけ積む・§6.3）。
+  const shapeEditStartRef = useRef<{ id: string; content: string | null } | null>(null);
+  // 編集タブへ渡す TipTap の編集部品。
+  const [shapeEditor, setShapeEditor] = useState<Editor | null>(null);
+  // 段階3: 選んだ画像をトリミング中か。部品を選び直すと外れる。
+  const [shapeImageCrop, setShapeImageCrop] = useState(false);
+  // 段階3: 編集中の画像の操作の取り消し（この編集の間だけ。出る時は今までどおり1回分を積む）。
+  const shapeEditHistRef = useRef<{ undo: string[]; redo: string[] }>({ undo: [], redo: [] });
+  const shapeImageCropRef = useRef(shapeImageCrop);
+  shapeImageCropRef.current = shapeImageCrop;
+  // 段階3.5: 選んだ文書を本物の表示（PDF ビューア・スクロールできる紙）で見ているか。
+  const [shapeDocLive, setShapeDocLive] = useState(false);
+  const shapeDocLiveRef = useRef(shapeDocLive);
+  shapeDocLiveRef.current = shapeDocLive;
+
+  const saveShapeContent = useCallback(async (id: string, content: string | null) => {
+    setShapes((prev) => prev.map((x) => (x.id === id ? { ...x, content } : x)));
+    try {
+      await invoke("set_shape_content", { id, content });
+    } catch (e) {
+      console.error("set_shape_content failed", e);
+    }
+  }, []);
+
+  const handleShapeExitEdit = useCallback(() => {
+    const cur = shapeEditingRef.current;
+    const start = shapeEditStartRef.current;
+    shapeEditStartRef.current = null;
+    setShapeEditing(null);
+    setShapeImageCrop(false);
+    setShapeDocLive(false);
+    shapeEditHistRef.current = { undo: [], redo: [] };
+    if (!cur || !start) return;
+    // TipTap の待っている保存（800ms）は、編集部品が外れる時に先に出る（ShapeTextEditor）。
+    // その後の状態で比べたいので、一拍おいてから取り消しを積む。
+    window.setTimeout(() => {
+      const now = shapesRef.current.find((x) => x.id === start.id);
+      if (now && now.content !== start.content) {
+        pushUndo([{ kind: "shapeContent", id: start.id, content: start.content }]);
+      }
+    }, 0);
+  }, [pushUndo]);
+
+  const handleShapeEdit = useCallback(
+    async (id: string) => {
+      if (editLock.status?.mode === "view") return;
+      if (shapeEditingRef.current?.shapeId === id) return;
+      if (shapeEditingRef.current) handleShapeExitEdit();
+      const s = shapesRef.current.find((x) => x.id === id);
+      if (!s) return;
+      shapeEditStartRef.current = { id, content: s.content };
+      const c = parseContent(s.content) ?? emptyContent();
+      let el = firstFillText(c);
+      if (!el) {
+        // 文字の部品がまだ無ければ作る。入れ物として使う形（四角・楕円）は左上から、
+        // ほかの形（星・ひし形・吹き出し・フローチャートの部品など）は中央から。
+        el = newTextElement(!presetOf(s.kind).textTopLeft);
+        c.children.push(el);
+        await saveShapeContent(id, JSON.stringify(c));
+      }
+      setShapeEditing({ shapeId: id, elementId: el.id });
+    },
+    [editLock.status?.mode, handleShapeExitEdit, saveShapeContent]
+  );
+
+  const handleShapeTextChange = useCallback(
+    (id: string, elementId: string, doc: unknown, plain: string) => {
+      const s = shapesRef.current.find((x) => x.id === id);
+      if (!s) return;
+      const c = parseContent(s.content) ?? emptyContent();
+      const el = c.children.find((e) => e.id === elementId);
+      if (!el) return;
+      el.data = { ...el.data, doc, plain };
+      void saveShapeContent(id, JSON.stringify(c));
+    },
+    [saveShapeContent]
+  );
+
+  // 縦位置・行間は TipTap の外（部品のデータ）にあるので、ここで変える。
+  const handleShapeElementPatch = useCallback(
+    (patch: { valign?: "top" | "middle" | "bottom"; lineHeight?: number }) => {
+      const cur = shapeEditingRef.current;
+      if (!cur?.elementId) return;
+      const s = shapesRef.current.find((x) => x.id === cur.shapeId);
+      if (!s) return;
+      const c = parseContent(s.content) ?? emptyContent();
+      const el = c.children.find((e) => e.id === cur.elementId);
+      if (!el) return;
+      el.data = { ...el.data, ...patch };
+      void saveShapeContent(cur.shapeId, JSON.stringify(c));
+    },
+    [saveShapeContent]
+  );
+
+  // 段階2: 編集中に別の文字の部品へ移る。今の部品の待っている保存は、編集部品が外れる時に出る。
+  const handleShapePickElement = useCallback((elementId: string) => {
+    const cur = shapeEditingRef.current;
+    if (!cur || cur.elementId === elementId) return;
+    setShapeImageCrop(false);
+    setShapeDocLive(false);
+    setShapeEditing({ shapeId: cur.shapeId, elementId });
+  }, []);
+
+  // 段階2: 文字の部品（中身）の並べ方・追加・削除・順番。編集部品が外れて保存が出てから
+  // 中身を読み直したいので、一拍おいてから変える。
+  const editShapeChildren = useCallback(
+    (f: (c: ReturnType<typeof emptyContent>, cur: { shapeId: string; elementId: string | null }) => string | null | void) => {
+      const cur = shapeEditingRef.current;
+      if (!cur) return;
+      window.setTimeout(() => {
+        const s = shapesRef.current.find((x) => x.id === cur.shapeId);
+        if (!s) return;
+        const c = parseContent(s.content) ?? emptyContent();
+        const next = f(c, cur);
+        void saveShapeContent(cur.shapeId, JSON.stringify(c));
+        if (next !== undefined) setShapeEditing({ shapeId: cur.shapeId, elementId: next });
+      }, 0);
+    },
+    [saveShapeContent]
+  );
+
+  const handleShapeLayout = useCallback(
+    (layout: ShapeLayout) => editShapeChildren((c) => { c.layout = layout; }),
+    [editShapeChildren]
+  );
+
+  // グリッドの列の数（null = 自動）。
+  const handleShapeGridCols = useCallback(
+    (cols: number | null) => editShapeChildren((c) => { c.cols = cols; }),
+    [editShapeChildren]
+  );
+
+  const handleShapeAddText = useCallback(() => {
+    // 文字ボックスを足すと縦積みにする（自由配置のまま重ならないように）。
+    setShapeEditor(null);
+    editShapeChildren((c, cur) => {
+      const el = newTextElement(false);
+      const i = c.children.findIndex((e) => e.id === cur.elementId);
+      c.children.splice(i < 0 ? c.children.length : i + 1, 0, el);
+      if (c.layout !== "grid") c.layout = "stack";
+      return el.id;
+    });
+  }, [editShapeChildren]);
+
+  const handleShapeRemoveText = useCallback(() => {
+    editShapeChildren((c, cur) => {
+      const texts = c.children.filter((e) => e.type === "text");
+      if (texts.length <= 1) return;
+      const i = c.children.findIndex((e) => e.id === cur.elementId);
+      if (i < 0) return;
+      c.children.splice(i, 1);
+      const rest = c.children.filter((e) => e.type === "text");
+      return (rest[Math.min(texts.findIndex((e) => e.id === cur.elementId), rest.length - 1)] ?? rest[0]).id;
+    });
+  }, [editShapeChildren]);
+
+  const handleShapeMoveText = useCallback(
+    (dir: -1 | 1) =>
+      editShapeChildren((c, cur) => {
+        const i = c.children.findIndex((e) => e.id === cur.elementId);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= c.children.length) return;
+        [c.children[i], c.children[j]] = [c.children[j], c.children[i]];
+      }),
+    [editShapeChildren]
+  );
+
+  // --- 段階3: 画像の部品 ---------------------------------------------------------
+
+  /** 中身を変える前の形を、この編集の取り消しに積む。 */
+  const markShapeEdit = useCallback((content: string | null) => {
+    const h = shapeEditHistRef.current;
+    h.undo.push(content ?? "");
+    if (h.undo.length > 100) h.undo.shift();
+    h.redo = [];
+  }, []);
+
+  /** 編集中の図形の中身を変える（取り消しに積んで保存）。f が false を返したら変えない。 */
+  const changeEditingContent = useCallback(
+    (f: (c: ReturnType<typeof emptyContent>, cur: { shapeId: string; elementId: string | null }) => string | null | void | false) => {
+      const cur = shapeEditingRef.current;
+      if (!cur) return;
+      const s = shapesRef.current.find((x) => x.id === cur.shapeId);
+      if (!s) return;
+      const c = parseContent(s.content) ?? emptyContent();
+      const next = f(c, cur);
+      if (next === false) return;
+      markShapeEdit(s.content);
+      void saveShapeContent(cur.shapeId, JSON.stringify(c));
+      if (next !== undefined) {
+        setShapeImageCrop(false);
+        setShapeDocLive(false);
+        setShapeEditing({ shapeId: cur.shapeId, elementId: next });
+      }
+    },
+    [markShapeEdit, saveShapeContent]
+  );
+
+  const handleShapeImageChange = useCallback(
+    (shapeId: string, elementId: string, frame: ImgFrame, d: ImageData) => {
+      if (shapeEditingRef.current?.shapeId !== shapeId) return;
+      changeEditingContent((c) => {
+        const el = c.children.find((e) => e.id === elementId);
+        if (!el) return false;
+        if (c.layout === "free") el.frame = { mode: "abs", ...frame };
+        el.data = { ...el.data, ...d };
+      });
+    },
+    [changeEditingContent]
+  );
+
+  /** 選んでいる画像の部品のデータを変える（はめ方・回転・元に戻すなど）。 */
+  const patchSelectedImage = useCallback(
+    (f: (el: ShapeElement, d: ImageData, layout: ShapeLayout) => void) =>
+      changeEditingContent((c, cur) => {
+        const el = c.children.find((e) => e.id === cur.elementId);
+        if (!el || !isPictureElement(el)) return false;
+        const d = pictureDataOf(el);
+        f(el, d, c.layout);
+        el.data = { ...el.data, ...d };
+      }),
+    [changeEditingContent]
+  );
+
+  const handleShapeImageAction = useCallback(
+    (a: {
+      fit?: ImageData["fit"]; rotate?: number; reset?: boolean; crop?: boolean; page?: number; live?: boolean; open?: boolean;
+      autoplay?: boolean;
+    }) => {
+      // 段階4: 映像の「見えている間、自動で再生」。
+      if (a.autoplay !== undefined) {
+        patchSelectedImage((el, d) => {
+          if (el.type === "video") Object.assign(d, { autoplay: a.autoplay });
+        });
+        return;
+      }
+      // 段階3.5・4: 文書・映像・音声の操作（ページ・中を見る／再生・既定のアプリで開く）。
+      if (a.live !== undefined || a.open || a.page !== undefined) {
+        const cur = shapeEditingRef.current;
+        const s = shapesRef.current.find((x) => x.id === cur?.shapeId);
+        const el = parseContent(s?.content)?.children.find((x) => x.id === cur?.elementId);
+        if (!el || !isLiveElement(el)) return;
+        if (a.live !== undefined) {
+          setShapeImageCrop(false);
+          setShapeDocLive(a.live);
+        }
+        if (a.open) {
+          const od = pictureDataOf(el);
+          void invoke("open_shape_doc", { blob: od.blob, name: od.name }).catch((e) =>
+            setConfirm({ title: "開けませんでした", message: String(e), okLabel: "OK", onConfirm: () => setConfirm(null) })
+          );
+        }
+        if (el.type !== "doc") return;
+        const dd = docDataOf(el);
+        if (a.page !== undefined) {
+          const page = Math.min(dd.pages, Math.max(1, Math.round(a.page)));
+          if (page === dd.page) return;
+          // ページの大きさはページごとに違うことがある（縦・横）。読んでから変える。
+          void loadDocPage(dd.blob, dd.ext, page).then(
+            (info) =>
+              patchSelectedImage((el2, d) => {
+                if (el2.type !== "doc") return;
+                Object.assign(d as DocData, { page, pages: info.pages, iw: info.w, ih: info.h });
+              }),
+            (e) => console.error("load doc page failed", e)
+          );
+        }
+        return;
+      }
+      if (a.crop !== undefined) {
+        if (a.crop) {
+          // トリミングに入る前に、見えている部分に枠を合わせる（余白・はみ出しを無くす）。
+          setShapeDocLive(false);
+          patchSelectedImage((el, d, layout) => {
+            if (layout !== "free" || el.frame.mode !== "abs") return;
+            const r = normalizeForCrop(el.frame, d);
+            el.frame = { mode: "abs", ...r.frame };
+            Object.assign(d, r.data);
+          });
+        }
+        setShapeImageCrop(a.crop);
+        return;
+      }
+      patchSelectedImage((el, d) => {
+        if (a.fit) d.fit = a.fit;
+        if (a.rotate !== undefined && el.frame.mode === "abs") {
+          el.frame = { ...el.frame, rot: (((el.frame.rot + a.rotate) % 360) + 360) % 360 };
+        }
+        if (a.reset) {
+          // 元の画像に戻す: トリミングと回転を外し、幅はそのままで元の縦横比に。
+          d.crop = { x: 0, y: 0, w: 1, h: 1 };
+          d.fit = "contain";
+          if (el.frame.mode === "abs") {
+            const cx = el.frame.x + el.frame.w / 2;
+            const cy = el.frame.y + el.frame.h / 2;
+            const h = (el.frame.w * d.ih) / d.iw;
+            el.frame = { mode: "abs", x: el.frame.x, y: cy - h / 2, w: el.frame.w, h, rot: 0 };
+            void cx;
+          }
+        }
+      });
+      if (a.reset) setShapeImageCrop(false);
+    },
+    [patchSelectedImage]
+  );
+
+  /** 部品を消す（画像はいつでも、文字は最後の1つを残す）。 */
+  const handleShapeRemoveElement = useCallback(() => {
+    changeEditingContent((c, cur) => {
+      const i = c.children.findIndex((e) => e.id === cur.elementId);
+      if (i < 0) return false;
+      const el = c.children[i];
+      if (el.type === "text" && c.children.filter((e) => e.type === "text").length <= 1) return false;
+      c.children.splice(i, 1);
+      const next = c.children[Math.min(i, c.children.length - 1)] ?? null;
+      return next?.id ?? null;
+    });
+  }, [changeEditingContent]);
+
+  /** 取り込んだ画像・文書を、編集中の図形の中へ足す（at は図形の左上からの位置。無ければ中ほど）。 */
+  const addPicturesToEditingShape = useCallback(
+    (items: ShapePictureImport[], at?: { x: number; y: number }) => {
+      if (!items.length) return;
+      changeEditingContent((c, cur) => {
+        const s = shapesRef.current.find((x) => x.id === cur.shapeId);
+        if (!s) return false;
+        const area = presetOf(s.kind).inset(s.width, s.height);
+        const center = at ?? { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+        let i = c.children.findIndex((e) => e.id === cur.elementId);
+        let last: string | null = null;
+        items.forEach((it, k) => {
+          const f = fitInto(it.w, it.h, area, { x: center.x + k * 16, y: center.y + k * 16 });
+          const el =
+            it.kind === "doc"
+              ? newDocElement(it, f, c.children.length)
+              : it.kind === "video" || it.kind === "audio"
+                ? newMediaElement(it, f, c.children.length)
+                : newImageElement(it, f, c.children.length);
+          // 縦積み・グリッドは今の部品の次へ、自由配置はいちばん上（最後）へ。
+          if (c.layout !== "free" && i >= 0) c.children.splice(++i, 0, el);
+          else c.children.push(el);
+          last = el.id;
+        });
+        return last;
+      });
+    },
+    [changeEditingContent]
+  );
+  const addImagesToEditingShape = useCallback(
+    (imgs: { blob: string; name: string; w: number; h: number }[]) =>
+      addPicturesToEditingShape(imgs.map((x) => ({ kind: "image" as const, ...x }))),
+    [addPicturesToEditingShape]
+  );
+
+  /** ファイルを画像・文書の部品用に取り込む（拡張子で分ける。文書の変換は時間がかかることがある）。 */
+  const importShapeFiles = useCallback(async (paths: string[]) => {
+    const out: ShapePictureImport[] = [];
+    const bad: { name: string; why: string }[] = [];
+    document.body.style.cursor = "progress";
+    try {
+      for (const path of paths) {
+        const name = path.split(/[\\/]/).pop() ?? path;
+        try {
+          if (MEDIA_EXTS.includes(extOf(path))) {
+            // 段階4: 映像・音声。映像の大きさは WebView で読む（読めなければ 16:9 で入れる）。
+            const m = await invoke<{ blob: string; name: string; ext: string; kind: "video" | "audio" }>(
+              "import_shape_media",
+              { path }
+            );
+            let size = m.kind === "audio" ? AUDIO_SIZE : { w: 640, h: 360 };
+            if (m.kind === "video") {
+              try {
+                size = await probeVideoSize(await loadMediaSrc(m.blob, m.ext));
+              } catch (e) {
+                console.warn("probe video size failed", name, e);
+              }
+            }
+            out.push({ ...m, ...size });
+          } else if (DOC_EXTS.includes(extOf(path))) {
+            const d = await invoke<{ blob: string; name: string; ext: string; view: string; pages: number; w: number; h: number }>(
+              "import_shape_doc",
+              { path }
+            );
+            out.push({ kind: "doc", ...d });
+          } else {
+            out.push({ kind: "image", ...(await invoke<{ blob: string; name: string; w: number; h: number }>("import_shape_image", { path })) });
+          }
+        } catch (e) {
+          bad.push({ name, why: String(e) });
+        }
+      }
+    } finally {
+      document.body.style.cursor = "";
+    }
+    if (bad.length) {
+      setConfirm({
+        title: "図形の中に入れられませんでした",
+        message:
+          bad.map((b) => `${b.name}: ${b.why}`).join("\n") +
+          "\n（図形の中に入れられるのは、画像・文書（PDF・Word・Excel・PowerPoint など）・映像（mp4・webm・mov）・音声（mp3・wav・m4a など）です）",
+        okLabel: "OK",
+        onConfirm: () => setConfirm(null),
+      });
+    }
+    return out;
+  }, []);
+
+  const handleShapeAddImage = useCallback(async () => {
+    if (!shapeEditingRef.current) return;
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: "画像", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico"] }],
+    });
+    const paths = picked == null ? [] : Array.isArray(picked) ? picked : [picked];
+    if (!paths.length) return;
+    addPicturesToEditingShape(await importShapeFiles(paths));
+  }, [addPicturesToEditingShape, importShapeFiles]);
+
+  // 段階4: 編集タブ「挿入 → 映像・音声」。
+  const handleShapeAddMedia = useCallback(async () => {
+    if (!shapeEditingRef.current) return;
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: "映像・音声", extensions: MEDIA_EXTS }],
+    });
+    const paths = picked == null ? [] : Array.isArray(picked) ? picked : [picked];
+    if (!paths.length) return;
+    addPicturesToEditingShape(await importShapeFiles(paths));
+  }, [addPicturesToEditingShape, importShapeFiles]);
+
+  // 段階3.5: 編集タブ「挿入 → 文書」。
+  const handleShapeAddDoc = useCallback(async () => {
+    if (!shapeEditingRef.current) return;
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: "文書（PDF・Word・Excel・PowerPoint など）", extensions: DOC_EXTS }],
+    });
+    const paths = picked == null ? [] : Array.isArray(picked) ? picked : [picked];
+    if (!paths.length) return;
+    addPicturesToEditingShape(await importShapeFiles(paths));
+  }, [addPicturesToEditingShape, importShapeFiles]);
+
+  // 図形の中を編集中の貼り付け: クリップボードのファイル（エクスプローラーのコピー・部品の Ctrl+C・
+  // カードの Ctrl+C）を先に見て、画像・文書の部品として入れる。無ければ画像（スクリーンショットなど）。
+  const pasteIntoEditingShape = useCallback(async () => {
+    try {
+      const files = await invoke<string[]>("shape_clipboard_files");
+      if (files.length) {
+        addPicturesToEditingShape(await importShapeFiles(files));
+        return;
+      }
+      const img = await invoke<{ blob: string; name: string; w: number; h: number } | null>("import_shape_image_clipboard");
+      if (img) addImagesToEditingShape([img]);
+    } catch (err) {
+      console.error("paste into shape failed", err);
+    }
+  }, [addPicturesToEditingShape, addImagesToEditingShape, importShapeFiles]);
+
+  // 図形の中を編集中に、その図形の上へファイルを落としたら画像の部品として入れる。
+  dropIntoShapeRef.current = async (paths, canvasX, canvasY) => {
+    const cur = shapeEditingRef.current;
+    if (!cur) return false;
+    const s = shapesRef.current.find((x) => x.id === cur.shapeId);
+    if (!s || !pointInShape(s, canvasX, canvasY)) return false;
+    addPicturesToEditingShape(await importShapeFiles(paths), { x: canvasX - s.pos_x, y: canvasY - s.pos_y });
+    return true;
+  };
+
+  // 編集中のキー: Ctrl+Z / Ctrl+Y（この編集の中の取り消し）、Ctrl+V（画像を貼る）、
+  // Delete（選んだ画像を消す）、Esc（トリミングをやめる → 編集を出る）。文字の入力中は文字の側へ任せる。
+  useEffect(() => {
+    if (!shapeEditing) return;
+    const onKey = (e: KeyboardEvent) => {
+      const ae = document.activeElement as HTMLElement | null;
+      if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;
+      const k = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      const cur = shapeEditingRef.current;
+      if (!cur) return;
+      const s = shapesRef.current.find((x) => x.id === cur.shapeId);
+      const el = parseContent(s?.content)?.children.find((x) => x.id === cur.elementId);
+      if (ctrl && (k === "z" || k === "y")) {
+        // 図形の中を編集している間は、全体の取り消しへ流さない（出る時に1回分を積むため）。
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const h = shapeEditHistRef.current;
+        const redo = k === "y" || e.shiftKey;
+        const from = redo ? h.redo : h.undo;
+        const to = redo ? h.undo : h.redo;
+        const prev = from.pop();
+        if (prev === undefined || !s) return;
+        to.push(s.content ?? "");
+        setShapeImageCrop(false);
+        setShapeDocLive(false);
+        void saveShapeContent(s.id, prev || null);
+        const still = parseContent(prev)?.children.some((x) => x.id === cur.elementId);
+        if (!still) setShapeEditing({ shapeId: cur.shapeId, elementId: null });
+        return;
+      }
+      if (ctrl && k === "v") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void pasteIntoEditingShape();
+        return;
+      }
+      // 選んだ画像・文書の部品をファイルとしてコピー（Ctrl+X は消す）。キャンバスへ貼るとカードになる。
+      if (ctrl && (k === "c" || k === "x") && el && isPictureElement(el)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const d = pictureDataOf(el);
+        const cut = k === "x";
+        void invoke("copy_shape_parts", { parts: [[d.blob, d.name]] }).then(
+          () => cut && handleShapeRemoveElement(),
+          (err) =>
+            setConfirm({ title: "コピーできませんでした", message: String(err), okLabel: "OK", onConfirm: () => setConfirm(null) })
+        );
+        return;
+      }
+      if (isPictureElement(el) && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handleShapeRemoveElement();
+        return;
+      }
+      if (e.key === "Escape" && isPictureElement(el)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (shapeDocLiveRef.current) setShapeDocLive(false);
+        else if (shapeImageCropRef.current) setShapeImageCrop(false);
+        else handleShapeExitEdit();
+      }
+    };
+    // 文字を打っている間の貼り付けでも、画像やファイルなら部品として入れる（文字の中には入れない）。
+    const onPaste = (e: ClipboardEvent) => {
+      const items = [...(e.clipboardData?.items ?? [])];
+      if (!items.some((it) => it.kind === "file")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void pasteIntoEditingShape();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("paste", onPaste, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("paste", onPaste, true);
+    };
+  }, [shapeEditing, saveShapeContent, pasteIntoEditingShape, handleShapeRemoveElement, handleShapeExitEdit]);
+  // 図形の外（編集タブ以外）を押したら編集を出る（§3.1）。
+  useEffect(() => {
+    if (!shapeEditing) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("[data-shape-edit-root],[data-shape-ribbon]")) return;
+      const host = t?.closest<HTMLElement>("[data-shape-id]");
+      if (host?.dataset.shapeId === shapeEditing.shapeId) return;
+      handleShapeExitEdit();
+    };
+    window.addEventListener("mousedown", onDown, true);
+    return () => window.removeEventListener("mousedown", onDown, true);
+  }, [shapeEditing, handleShapeExitEdit]);
+
+  // 編集中の図形の上のカード・付箋は薄くし、クリックを通す（§3.2）。
+  const shapeEditDimCss = useMemo(() => {
+    if (!shapeEditing) return "";
+    const s = shapes.find((x) => x.id === shapeEditing.shapeId);
+    if (!s) return "";
+    const sel = [
+      ...cardsOnShape(s).map((o) => `[data-object-id="${CSS.escape(o.id)}"]`),
+      ...notesOnShape(s).map((n) => `[data-note-id="${CSS.escape(n.id)}"]`),
+    ];
+    return sel.length ? `${sel.join(",")}{opacity:.3 !important;pointer-events:none !important;}` : "";
+  }, [shapeEditing, shapes, cardsOnShape, notesOnShape]);
 
   const handleShapeRotate = useCallback(async (id: string, rotation: number) => {
     const s = shapesRef.current.find((sh) => sh.id === id);
@@ -5771,7 +7067,7 @@ function App() {
   const getSelectionBounds = useCallback(() => {
     const sel = selectedRef.current;
     const selN = selectedNotesRef.current;
-    if (!sel.size && !selN.size) return null;
+    if (!sel.size && !selN.size && !selectedShapesRef.current.size) return null;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const o of objectsRef.current) {
       if (!sel.has(o.id)) continue;
@@ -5788,6 +7084,15 @@ function App() {
       minY = Math.min(minY, n.pos_y);
       maxX = Math.max(maxX, n.pos_x + s.w);
       maxY = Math.max(maxY, n.pos_y + s.h);
+    }
+    // 選んだ図形も入れる（F で図形＝コンテナを画面いっぱいに見る）。
+    for (const sh of shapesRef.current) {
+      if (!selectedShapesRef.current.has(sh.id)) continue;
+      const b = shapeCanvasBounds(sh);
+      minX = Math.min(minX, b.x);
+      minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.w);
+      maxY = Math.max(maxY, b.y + b.h);
     }
     if (minX === Infinity) return null;
     return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
@@ -6462,6 +7767,8 @@ function App() {
         shapeClickSelect: handleShapeClickSelect,
         shapeAroundSelection: handleShapeAroundSelection,
         shapeStyle: handleShapeStyle,
+        shapeEdit: handleShapeEdit,
+        shapeForm: handleShapeForm,
         shapeRotate: handleShapeRotate,
         shapeFitToCards: handleShapeFitToCards,
         shapeAlignGrid: handleShapeAlignGrid,
@@ -6469,6 +7776,9 @@ function App() {
         shapeLabel: handleShapeLabel,
         shapeZ: handleShapeZ,
         shapeDelete: handleShapeDelete,
+        lineUpdate: handleLineUpdate,
+        lineLabel: handleLineLabel,
+        selectShapeConnected: (id: string) => void selectConnected(id),
       };
 
       // Note (comment) hit-test
@@ -6506,6 +7816,19 @@ function App() {
       );
 
       let items: MenuItem[];
+      const lineId = !targetId ? el?.closest<Element>("[data-line-id]")?.getAttribute("data-line-id") : null;
+      if (lineId) {
+        // 図形どうしをつなぐ線のメニュー（右クリックでその線を選ぶ）。
+        const ln = linesRef.current.find((l) => l.id === lineId);
+        const g = ln && parseLineGeom(ln.geom);
+        if (!selectedShapesRef.current.has(lineId)) {
+          setSelected(new Set());
+          setSelectedNotes(new Set());
+          setSelectedShapes(new Set([lineId]));
+        }
+        setMenu({ x: info.clientX, y: info.clientY, items: buildLineMenu(lineId, ln, g?.head ?? "end", g?.route ?? "elbow", actions) });
+        return;
+      }
       if (targetId) {
         items = buildObjectMenu(
           targetId,
@@ -6532,13 +7855,18 @@ function App() {
         // v1.4.x: 図形に乗るカード/コメントが2枚以上なら「格子状に整列」を出す。
         const canArrangeAbove =
           !!sh && cardsOnShape(sh).length + notesOnShape(sh).length >= 2;
-        items = buildShapeMenu(shapeId, sh, hasUnselectedAbove, canArrangeAbove, actions);
+        const connected = linesRef.current.some((l) => {
+          const g = parseLineGeom(l.geom);
+          return g?.a.shape === shapeId || g?.b.shape === shapeId;
+        });
+        items = buildShapeMenu(shapeId, sh, hasUnselectedAbove, canArrangeAbove, actions, connected);
       } else {
         items = buildCanvasMenu(
           info,
           {
             selectionCount: selectedRef.current.size,
             noteCount: selectedNotesRef.current.size,
+            shapeCount: selectedShapesRef.current.size,
             theme,
             alignItems,
             bulkItems,
@@ -6614,6 +7942,8 @@ function App() {
       handleSnapAllShapes,
       handleShapeClickSelect,
       handleShapeStyle,
+      handleShapeEdit,
+      handleShapeForm,
       handleShapeRotate,
       handleShapeFitToCards,
       handleShapeLabel,
@@ -6701,7 +8031,10 @@ function App() {
         setSelectedNotes(new Set(notesRef.current.map((n) => n.id)));
       } else if (k === "d") {
         e.preventDefault();
-        void handleDuplicateSelected();
+        // 図形か線を選んでいれば、選んだものをまとめて少しずらして写す。
+        const set = copySetFromSelection();
+        if (set) void pasteCopySet(set, 36, 36);
+        else void handleDuplicateSelected();
       } else if (k === "g") {
         e.preventDefault();
         const cards = objectsRef.current.filter((o) => selectedRef.current.has(o.id));
@@ -6740,6 +8073,8 @@ function App() {
     menu,
     appPicker,
     handleDuplicateSelected,
+    copySetFromSelection,
+    pasteCopySet,
     alignSelected,
     setSelected,
     setSelectedNotes,
@@ -6754,6 +8089,20 @@ function App() {
       const ae = document.activeElement as HTMLElement | null;
       if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable))
         return;
+      if (shapeEditingRef.current) return; // 図形の中を編集中は文字を消すだけ
+      // 図形・線を選んでいれば、それを消す（上のカードは残す。Ctrl+Z で図形と線が戻る）。
+      // 図形をクリックすると上のカードも選ばれるため、カードまで消さないようにする。
+      if (editLock.status?.mode !== "view") {
+        const selS = selectedShapesRef.current;
+        const shapeIds = [...shapesRef.current, ...linesRef.current].filter((x) => selS.has(x.id)).map((x) => x.id);
+        if (shapeIds.length) {
+          e.preventDefault();
+          void deleteShapesAndLines(shapeIds);
+          setSelected(new Set());
+          setSelectedNotes(new Set());
+          return;
+        }
+      }
       const ids = objectsRef.current.filter((o) => selectedRef.current.has(o.id)).map((o) => o.id);
       const noteIds = notesRef.current
         .filter((n) => selectedNotesRef.current.has(n.id))
@@ -6766,7 +8115,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [prompt, confirm, filterDlg, builtinDlg, shellDlg, shellOut, traceDlg, aiDlg, whisperDlg, menu, handleBulkDelete, handleRequestDelete, handleDeleteNote]);
+  }, [prompt, confirm, filterDlg, builtinDlg, shellDlg, shellOut, traceDlg, aiDlg, whisperDlg, menu, handleBulkDelete, handleRequestDelete, handleDeleteNote, deleteShapesAndLines, editLock.status?.mode]);
 
   const handleChosen = useCallback((info: ProjectInfo) => {
     setShowChooser(false);
@@ -6778,6 +8127,10 @@ function App() {
 
   // Stacking ranks: stable sort by z_order (objects arrive in created order).
   // Expanded cards float above everything (編集中・プレビュー中は前面).
+  // 選んだ図形（線は除く）。2つ以上で「まとめた四角形」を出し、1つだけならつなぎ口を出す。
+  const groupShapes = shapes.filter((sh) => selectedShapes.has(sh.id));
+  const connectShapeId =
+    groupShapes.length === 1 && editLock.status?.mode !== "view" ? groupShapes[0].id : null;
   const zRank = new Map<string, number>();
   [...objects]
     .sort((a, b) => a.z_order - b.z_order)
@@ -6846,6 +8199,50 @@ function App() {
 
   return (
     <>
+      {/* 図形の表現力 段階1 §3.2・§4: 中を編集している間の編集タブと、上のカードを薄くする指定。 */}
+      {shapeEditDimCss && <style>{shapeEditDimCss}</style>}
+      {shapeEditing && (() => {
+        const es = shapes.find((x) => x.id === shapeEditing.shapeId);
+        if (!es) return null;
+        const el = parseContent(es.content)?.children.find((e) => e.id === shapeEditing.elementId);
+        const ec = parseContent(es.content);
+        const ed = (el?.data ?? {}) as { valign?: "top" | "middle" | "bottom"; lineHeight?: number };
+        const texts = ec?.children.filter((e) => e.type === "text") ?? [];
+        const pos = ec?.children.findIndex((e) => e.id === shapeEditing.elementId) ?? -1;
+        const img = el && isPictureElement(el) ? pictureDataOf(el) : null;
+        const doc = el?.type === "doc" ? docDataOf(el) : null;
+        const media = el?.type === "video" || el?.type === "audio" ? mediaDataOf(el) : null;
+        return (
+          <ShapeEditRibbon
+            image={img ? { fit: img.fit, crop: shapeImageCrop, name: img.name, rot: el?.frame.mode === "abs" ? el.frame.rot : 0 } : null}
+            doc={doc ? { page: doc.page, pages: doc.pages, view: doc.view, live: shapeDocLive, ext: doc.ext } : null}
+            media={media && el ? { kind: el.type as "video" | "audio", live: shapeDocLive, autoplay: media.autoplay } : null}
+            onAddMedia={handleShapeAddMedia}
+            onImage={handleShapeImageAction}
+            onAddImage={handleShapeAddImage}
+            onAddDoc={handleShapeAddDoc}
+            onRemoveElement={handleShapeRemoveElement}
+            editor={shapeEditor}
+            shape={es}
+            valign={ed.valign ?? "top"}
+            lineHeight={ed.lineHeight ?? 1.45}
+            layout={ec?.layout ?? "free"}
+            gridCols={ec?.cols ?? null}
+            onGridCols={handleShapeGridCols}
+            textCount={texts.length}
+            canMoveUp={pos > 0}
+            canMoveDown={pos >= 0 && pos < (ec?.children.length ?? 0) - 1}
+            onElement={handleShapeElementPatch}
+            onLayout={handleShapeLayout}
+            onAddText={handleShapeAddText}
+            onRemoveText={handleShapeRemoveText}
+            onMoveText={handleShapeMoveText}
+            onForm={(patch) => handleShapeForm(es.id, patch)}
+            onStyle={(fill, opacity) => handleShapeStyle(es.id, fill, opacity)}
+            onClose={handleShapeExitEdit}
+          />
+        );
+      })()}
       <Canvas
         onDropFiles={handleDropFiles}
         onDropText={handleDropText}
@@ -6873,8 +8270,32 @@ function App() {
               onToggleSelect={handleShapeToggleSelect}
               onDragCards={handleShapeDragCards}
               snapGrid={shapeSnap ? SHAPE_GRID : undefined}
+              editing={shapeEditing?.shapeId === s.id ? { elementId: shapeEditing.elementId, crop: shapeImageCrop, live: shapeDocLive } : null}
+              onImageChange={handleShapeImageChange}
+              onRequestEdit={handleShapeEdit}
+              onTextChange={handleShapeTextChange}
+              onExitText={handleShapeExitEdit}
+              onEditor={setShapeEditor}
+              onPickElement={handleShapePickElement}
+              connectable={connectShapeId === s.id}
+              onStartConnect={handleStartConnect}
+              onCloneDrag={editLock.status?.mode === "view" ? undefined : handleShapeCloneDrag}
             />
           ))}
+        {/* 図形どうしをつなぐ線（図形の上・カードの下）。カードの矢印とは別の層。 */}
+        <ShapeLineLayer
+          lines={lines}
+          shapes={shapes}
+          selected={selectedShapes}
+          readOnly={editLock.status?.mode === "view"}
+          onLineMouseDown={handleLineMouseDown}
+          onEndMouseDown={handleLineEndDown}
+          onLineDoubleClick={handleLineLabel}
+        />
+        <CloneGhost />
+        {groupShapes.length >= 2 && !shapeEditing && editLock.status?.mode !== "view" && (
+          <ShapeGroupBox shapes={groupShapes} onHandleDown={handleGroupHandleDown} />
+        )}
         <LinkLayer
           nodes={linkNodes}
           relations={relations}

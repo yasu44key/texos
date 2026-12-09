@@ -847,6 +847,10 @@ pub(crate) fn scan_orphan_cas(p: &Project) -> Result<(Vec<(PathBuf, u64)>, u64),
             reachable.insert(r);
         }
     }
+    // 段階3: 図形の中の画像の部品が指すブロブも生きている（削除済みの図形も。復活できるため）。
+    for b in all_shape_blobs(&p.conn) {
+        reachable.insert(b);
+    }
     let mut orphans: Vec<(PathBuf, u64)> = Vec::new();
     let mut total = 0u64;
     if let Ok(rd) = std::fs::read_dir(&p.cas_root) {
@@ -3010,23 +3014,33 @@ pub(crate) fn convert_office_to_pdf(id: String, state: State<AppState>) -> Resul
     let input = dir.join(ensure_ext(&id, &ext));
     std::fs::copy(&src, &input).map_err(|e| e.to_string())?;
 
+    soffice_to_pdf(&input, &dir)?;
+    Ok(pdf.to_string_lossy().to_string())
+}
+
+/// LibreOffice headless で input を outdir/<input の名前>.pdf に変換する（カードのプレビューと
+/// 図形の文書の部品で共用）。soffice は入力の拡張子で形式を判定するので、input は正しい拡張子で置くこと。
+pub(crate) fn soffice_to_pdf(input: &Path, outdir: &Path) -> Result<PathBuf, String> {
     let soffice = find_soffice().ok_or(
-        "LibreOffice が見つかりません（PowerPoint等のプレビューに必要）。インストールするか、\
-         『一時的に閲覧』『既定のアプリで開く』をお使いください。",
+        "LibreOffice が見つかりません（PowerPoint等のプレビューに必要）。インストールするか、『一時的に閲覧』『既定のアプリで開く』をお使いください。",
     )?;
+    let pdf = outdir.join(format!(
+        "{}.pdf",
+        input.file_stem().and_then(|s| s.to_str()).unwrap_or("out")
+    ));
     // 専用プロファイルで headless 変換（既存インスタンスと衝突しないように）。
-    let profile = dir.join("lo_profile");
+    let profile = outdir.join("lo_profile");
     let out = std::process::Command::new(&soffice)
         .arg(format!(
             "-env:UserInstallation=file:///{}",
             profile.to_string_lossy().replace('\\', "/")
         ))
         .args(["--headless", "--norestore", "--convert-to", "pdf", "--outdir"])
-        .arg(&dir)
-        .arg(&input)
+        .arg(outdir)
+        .arg(input)
         .output()
         .map_err(|e| format!("LibreOffice の実行に失敗しました: {e}"))?;
-    // soffice は <input stem>.pdf を outdir に出力する＝<id>.pdf。
+    // soffice は <input stem>.pdf を outdir に出力する。
     if !pdf.is_file() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
@@ -3034,7 +3048,7 @@ pub(crate) fn convert_office_to_pdf(id: String, state: State<AppState>) -> Resul
             stderr.trim()
         ));
     }
-    Ok(pdf.to_string_lossy().to_string())
+    Ok(pdf)
 }
 
 

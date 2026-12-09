@@ -118,6 +118,13 @@ claude mcp add texos --scope user -e PYTHONUTF8=1 -- python C:\Users\yoshi\dev\t
   キーは `***`、8000字を超える文字列は切って `settings_truncated_fields` に記録）、`memo`、
   `inputs[]` / `outputs[]`（矢印 `id, from_id, to_id, kind, attrs`）。
 - `list_relations {project?, card_id?, limit?, offset?}` — 矢印の一覧。
+- `list_shapes {project?}` — 図形の一覧（2026-12 図形の表現力 段階1）。`id, kind（形のプリセット名）, x, y, w, h,
+  label, locked, members（ロック中のみ）, on（乗っているカードの id。形どおりに判定）, text（中の文字の先頭200字）`。
+  `kind: "line"` は図形どうしをつなぐ線（2026-12-09）で、`id, label, from, to（つながった図形の id。宙の端は null）,
+  head（end=正向き / start=逆向き / none）` だけを返す。カードの矢印（relations）とは別物で、フローの実行には使わない。
+- `get_shape {project?, shape_id}` — 上に加えて `text`（全文）と `elements[]`（中の部品 `id, type, plain` を
+  読む順番で。入れ子は深さ優先。画像 `image`・文書 `doc` の部品は `name`（ファイル名）、文書は `page, pages`
+  （見せているページ・全ページ数）も）。図形を読むだけで、書き換えるメソッドはまだない。
 - `read_card_text {project?, card_id, max_chars?=20000(≤200000), offset?}` — 付箋の本文か、
   テキスト系ファイルカードの中身。`total_chars / truncated / next_offset` で続きを読む。
   バイナリは `not_text`、32MB 超は `too_large`。

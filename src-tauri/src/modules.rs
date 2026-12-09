@@ -102,6 +102,13 @@ struct ModShape {
     fill: String,
     opacity: f64,
     label: String,
+    /// 図形の表現力 段階1 §1.2: 線・中身・自由ポリゴン。古いモジュールには無い（None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stroke: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    geom: Option<String>,
 }
 
 /// AI 依存（§10.3 spec から自動収集）。
@@ -297,22 +304,27 @@ pub(crate) fn save_module_library(
     let p = guard.as_ref().ok_or("プロジェクトが開かれていません")?;
 
     // 図形（境界）とロック済みメンバー（§8.1: ライブラリ化はロックを前提とするスナップショット）。
-    let shape_row: Option<(String, f64, f64, f64, f64, f64, String, f64, String, i64, Option<String>)> = p
+    type ShapeRow = (String, f64, f64, f64, f64, f64, String, f64, String, i64, Option<String>,
+        Option<String>, Option<String>, Option<String>);
+    let shape_row: Option<ShapeRow> = p
         .conn
         .query_row(
-            "SELECT kind,pos_x,pos_y,width,height,rotation,fill,opacity,label,locked,members
+            "SELECT kind,pos_x,pos_y,width,height,rotation,fill,opacity,label,locked,members,
+                    stroke,content,geom
              FROM shapes WHERE id = ?1 AND deleted_at IS NULL",
             rusqlite::params![shape_id],
             |r| {
                 Ok((
                     r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?,
                     r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?,
+                    r.get(11)?, r.get(12)?, r.get(13)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some((s_kind, s_x, s_y, s_w, s_h, s_rot, s_fill, s_opacity, s_label, s_locked, s_members)) =
+    let Some((s_kind, s_x, s_y, s_w, s_h, s_rot, s_fill, s_opacity, s_label, s_locked, s_members,
+        s_stroke, s_content, s_geom)) =
         shape_row
     else {
         return Err("図形が見つかりません".into());
@@ -578,6 +590,9 @@ pub(crate) fn save_module_library(
             fill: s_fill,
             opacity: s_opacity,
             label: if s_label.is_empty() { name } else { s_label },
+            stroke: s_stroke,
+            content: s_content,
+            geom: s_geom,
         },
         cards,
         relations,
@@ -795,8 +810,9 @@ pub(crate) fn place_module_from_library(
     p.conn
         .execute(
             "INSERT INTO shapes
-                (id,kind,pos_x,pos_y,width,height,rotation,fill,opacity,z_order,label,locked,members,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0,?10,1,?11,?12)",
+                (id,kind,pos_x,pos_y,width,height,rotation,fill,opacity,z_order,label,locked,members,created_at,
+                 stroke,content,geom)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0,?10,1,?11,?12,?13,?14,?15)",
             rusqlite::params![
                 shape_id,
                 m.shape.kind,
@@ -809,7 +825,10 @@ pub(crate) fn place_module_from_library(
                 m.shape.opacity,
                 m.shape.label,
                 members_json,
-                db::now_ms()
+                db::now_ms(),
+                m.shape.stroke,
+                m.shape.content,
+                m.shape.geom
             ],
         )
         .map_err(|e| e.to_string())?;

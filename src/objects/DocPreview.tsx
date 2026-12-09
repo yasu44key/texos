@@ -1,12 +1,10 @@
 import { IconText } from "../ui/icons";
 import { useEffect, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
-import * as XLSX from "xlsx";
-import mammoth from "mammoth";
 import { usePanelResize, cornerHandleStyle, panelMouseDown } from "./panelResize";
-
+// 段階3.5: 中身を読む部分は図形の文書の部品と共用（src/media/docSrc.ts）。
 // HTML 化（第1階層）で扱う拡張子。それ以外の doc 系は LibreOffice→PDF（第2階層）。
-const HTML_EXTS = ["docx", "xlsx", "xls", "ods", "csv", "tsv"];
+import { DOC_HTML_EXTS as HTML_EXTS, loadCardDocHtml } from "../media/docSrc";
 
 interface Props {
   objId: string;
@@ -49,22 +47,9 @@ export function DocPreview({
     (async () => {
       try {
         if (isHtmlMode) {
-          // 第1階層: get_media_data_url を fetch で ArrayBuffer 化し DOM に描く。
-          const dataUrl = await invoke<string>("get_media_data_url", { id: objId });
-          const buf = await (await fetch(dataUrl)).arrayBuffer();
-          if (cancelled) return;
-          if (ext === "docx") {
-            const res = await mammoth.convertToHtml({ arrayBuffer: buf });
-            if (!cancelled) setHtml(res.value || "<p>（空のドキュメント）</p>");
-          } else {
-            // SheetJS: 先頭シートを HTML テーブルに。csv/tsv/ods も読める。
-            const wb = XLSX.read(new Uint8Array(buf), { type: "array" });
-            const first = wb.SheetNames[0];
-            const table = first
-              ? XLSX.utils.sheet_to_html(wb.Sheets[first])
-              : "<p>（シートがありません）</p>";
-            if (!cancelled) setHtml(table);
-          }
+          // 第1階層: docx → mammoth、表計算 → SheetJS で HTML にして DOM に描く。
+          const out = await loadCardDocHtml(objId, ext);
+          if (!cancelled) setHtml(out);
         } else {
           // 第2階層: LibreOffice headless で PDF 化して既存の PDF ビューアで見せる
           // （pptx/ppt/odp/doc/odt 等。要 LibreOffice）。

@@ -301,6 +301,16 @@ fn migrate(conn: &Connection) -> Result<()> {
     // スナップショット**。ロックした瞬間に乗っていたカード id の JSON 配列を図形が持つ
     //（図形=モジュール=メンバーリストの器）。解除で NULL に戻る＝宙ぶらりんが出ない。
     let _ = conn.execute("ALTER TABLE shapes ADD COLUMN members TEXT", []);
+    // 図形の表現力 段階1（docs/図形の表現力_段階1設計_2026-12-09.md §1.1）。
+    // kind はプリセット id に広がる（rect/ellipse/arrow は同じ id で残る＝既存は無変更）。
+    // geom=自由ポリゴン（段階6）・stroke=線 JSON・content=中身ツリー JSON（版番号つき）・
+    // io=将来のカード化（構想書 §3.8）・hit=当たり判定の多角形 {key,pts}（MCP の判定用）。
+    // NULL はどれも「今と同じ」。
+    let _ = conn.execute("ALTER TABLE shapes ADD COLUMN geom TEXT", []);
+    let _ = conn.execute("ALTER TABLE shapes ADD COLUMN stroke TEXT", []);
+    let _ = conn.execute("ALTER TABLE shapes ADD COLUMN content TEXT", []);
+    let _ = conn.execute("ALTER TABLE shapes ADD COLUMN io TEXT", []);
+    let _ = conn.execute("ALTER TABLE shapes ADD COLUMN hit TEXT", []);
     // v1.3.6: 拡張子/MIME は「そのファイルの見え方」＝仮身の属性。空ファイル等は内容
     // ハッシュが同一で実身(real_bodies)を共有するため、実身の ext/mime だけだと別名・
     // 別形式のファイルが同じ型に潰れる。仮身側にも持たせ、表示/オープン/コミットで優先する。

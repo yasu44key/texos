@@ -12,6 +12,11 @@ export type UndoAction =
   | { kind: "notes"; moves: { id: string; x: number; y: number }[] }
   | { kind: "shapes"; geoms: { id: string; x: number; y: number; w: number; h: number; rot: number }[] }
   | { kind: "shapeStyle"; id: string; fill: string; opacity: number }
+  // 図形の表現力 段階1 §6.3: 形と線／中身ツリー（編集の1回分をまるごと）。
+  | { kind: "shapeForm"; id: string; shapeKind: string; stroke: string | null }
+  | { kind: "shapeContent"; id: string; content: string | null }
+  // 図形どうしをつなぐ線（kind="line"）: 端・矢尻・線の見た目・文字をまとめて。
+  | { kind: "line"; id: string; geom: string; stroke: string | null; label: string }
   | { kind: "noteStyle"; id: string; width: number; fontSize: number; bold: boolean }
   // 復活の呪文（削除のUNDO）と再削除（そのREDO）— 全オブジェクト種別ぶん。
   | { kind: "restore"; ids: string[] }
@@ -35,6 +40,9 @@ interface UseUndoDeps {
   setObjects: Dispatch<SetStateAction<VirtualBodyInfo[]>>;
   setNotes: Dispatch<SetStateAction<NoteInfo[]>>;
   setShapes: Dispatch<SetStateAction<ShapeInfo[]>>;
+  /** 図形どうしをつなぐ線（shapes とは別に持つ）。 */
+  linesRef: MutableRefObject<ShapeInfo[]>;
+  setLines: Dispatch<SetStateAction<ShapeInfo[]>>;
   refresh: () => Promise<void>;
 }
 
@@ -45,6 +53,8 @@ export function useUndo({
   setObjects,
   setNotes,
   setShapes,
+  linesRef,
+  setLines,
   refresh,
 }: UseUndoDeps) {
   // 位置・サイズ・整列・削除（復活の呪文）など「動かす系」操作を巻き戻す。
@@ -132,6 +142,22 @@ export function useUndo({
             prev.map((s) => (s.id === a.id ? { ...s, fill: a.fill, opacity: a.opacity } : s))
           );
           break;
+        case "shapeForm":
+          await invoke("set_shape_form", { id: a.id, kind: a.shapeKind, stroke: a.stroke });
+          setShapes((prev) =>
+            prev.map((s) => (s.id === a.id ? { ...s, kind: a.shapeKind, stroke: a.stroke } : s))
+          );
+          break;
+        case "shapeContent":
+          await invoke("set_shape_content", { id: a.id, content: a.content });
+          setShapes((prev) => prev.map((s) => (s.id === a.id ? { ...s, content: a.content } : s)));
+          break;
+        case "line":
+          await invoke("set_shape_line", { id: a.id, geom: a.geom, stroke: a.stroke, label: a.label });
+          setLines((prev) =>
+            prev.map((l) => (l.id === a.id ? { ...l, geom: a.geom, stroke: a.stroke, label: a.label } : l))
+          );
+          break;
         case "noteStyle":
           await invoke("set_note_style", {
             id: a.id, width: a.width, fontSize: a.fontSize, bold: a.bold,
@@ -172,7 +198,7 @@ export function useUndo({
         }
       }
     },
-    [applyObjectMoves, applyNoteMoves, applyShapeGeoms, setNotes, setShapes, refresh]
+    [applyObjectMoves, applyNoteMoves, applyShapeGeoms, setNotes, setShapes, setLines, refresh]
   );
 
   // あるレコードの「逆」を今の状態から作る（REDO/UNDO相互変換の素）。
@@ -205,6 +231,18 @@ export function useUndo({
       case "shapeStyle": {
         const s = shapesRef.current.find((x) => x.id === a.id);
         return s ? { kind: "shapeStyle", id: a.id, fill: s.fill, opacity: s.opacity } : null;
+      }
+      case "shapeForm": {
+        const s = shapesRef.current.find((x) => x.id === a.id);
+        return s ? { kind: "shapeForm", id: a.id, shapeKind: s.kind, stroke: s.stroke } : null;
+      }
+      case "shapeContent": {
+        const s = shapesRef.current.find((x) => x.id === a.id);
+        return s ? { kind: "shapeContent", id: a.id, content: s.content } : null;
+      }
+      case "line": {
+        const l = linesRef.current.find((x) => x.id === a.id);
+        return l ? { kind: "line", id: a.id, geom: l.geom ?? a.geom, stroke: l.stroke, label: l.label } : null;
       }
       case "noteStyle": {
         const n = notesRef.current.find((x) => x.id === a.id);

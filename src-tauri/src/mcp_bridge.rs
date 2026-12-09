@@ -605,6 +605,9 @@ fn dispatch(b: &Bridge, method: &str, params: &Value) -> R {
         "list_cards" => list_cards(b, params),
         "get_card" => get_card(b, params),
         "list_relations" => list_relations_m(b, params),
+        // 図形の表現力 段階1 §6.4: 図形を読むだけ（WRITES には入れない）。
+        "list_shapes" => list_shapes_m(b, params),
+        "get_shape" => get_shape_m(b, params),
         "read_card_text" => read_card_text(b, params),
         "list_ai_models" => list_ai_models(params),
         "create_note" => idempotent(b, method, params, || create_note_m(b, params)),
@@ -967,6 +970,150 @@ fn list_cards(b: &Bridge, params: &Value) -> R {
             "next_offset": next,
             "cards": page,
         }))
+    })
+}
+
+// --- 図形（段階1 §6.4: 読むだけ） ------------------------------------------------
+
+struct ShapeRow {
+    id: String,
+    kind: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    rot: f64,
+    label: String,
+    locked: bool,
+    members: Vec<String>,
+    content: Option<String>,
+    hit: Option<String>,
+    geom: Option<String>,
+}
+
+fn shape_rows(p: &Project, only: Option<&str>) -> Result<Vec<ShapeRow>, McpErr> {
+    let sql = format!(
+        "SELECT id,kind,pos_x,pos_y,width,height,rotation,label,locked,members,content,hit,geom
+         FROM shapes WHERE deleted_at IS NULL {} ORDER BY z_order, created_at",
+        if only.is_some() { "AND id = ?1" } else { "" }
+    );
+    let mut stmt = p.conn.prepare(&sql).map_err(|e| McpErr::from_internal("db_error", e.to_string()))?;
+    let map = |r: &rusqlite::Row| -> rusqlite::Result<ShapeRow> {
+        Ok(ShapeRow {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            x: r.get(2)?,
+            y: r.get(3)?,
+            w: r.get(4)?,
+            h: r.get(5)?,
+            rot: r.get(6)?,
+            label: r.get(7)?,
+            locked: r.get::<_, i64>(8)? != 0,
+            members: r
+                .get::<_, Option<String>>(9)?
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
+            content: r.get(10)?,
+            hit: r.get(11)?,
+            geom: r.get(12)?,
+        })
+    };
+    let rows = match only {
+        Some(id) => stmt.query_map(rusqlite::params![id], map),
+        None => stmt.query_map([], map),
+    }
+    .map_err(|e| McpErr::from_internal("db_error", e.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| McpErr::from_internal("db_error", e.to_string()))
+}
+
+/// 図形に乗っているカード（中心が形の中）。アプリの cardsOnShape と同じ判定。付箋もカードの
+/// 大きさ（150x115）で中心を取る（アプリは実測の大きさを使うので、大きな付箋は少しずれうる）。
+fn cards_on(s: &ShapeRow, cards: &[CardRow]) -> Vec<String> {
+    const CARD_W: f64 = 150.0; // ObjectCard.tsx の CARD_W
+    const CARD_H: f64 = 115.0; // ObjectCard.tsx の CARD_H
+    cards
+        .iter()
+        .filter(|c| {
+            crate::shapes::point_in_shape_row(
+                &s.kind, s.x, s.y, s.w, s.h, s.rot, s.hit.as_deref(),
+                c.x + CARD_W / 2.0, c.y + CARD_H / 2.0,
+            )
+        })
+        .map(|c| c.id.clone())
+        .collect()
+}
+
+fn shape_json(s: &ShapeRow, cards: &[CardRow], full: bool) -> Value {
+    // 図形どうしをつなぐ線: どの図形からどの図形へか（宙の端は null）と矢尻の向き。
+    if s.kind == "line" {
+        let (from, to, head) = crate::shapes::line_ends(s.geom.as_deref());
+        return json!({
+            "id": s.id,
+            "kind": "line",
+            "label": s.label,
+            "from": from,
+            "to": to,
+            "head": head,
+        });
+    }
+    let text = crate::shapes::shape_plain_text(s.content.as_deref());
+    let text = if full { text } else { text.chars().take(200).collect() };
+    let mut v = json!({
+        "id": s.id,
+        "kind": s.kind,
+        "x": s.x, "y": s.y, "w": s.w, "h": s.h,
+        "label": s.label,
+        "locked": s.locked,
+        "on": cards_on(s, cards),
+        "text": text,
+    });
+    if s.locked {
+        v["members"] = json!(s.members);
+    }
+    if full {
+        v["elements"] = Value::Array(
+            crate::shapes::shape_elements(s.content.as_deref())
+                .into_iter()
+                .map(|e| {
+                    let mut o = json!({ "id": e.id, "type": e.ty, "plain": e.plain });
+                    // 画像・文書の部品はファイル名を、文書は見せているページも返す。
+                    if let Some(n) = e.name {
+                        o["name"] = json!(n);
+                    }
+                    if let (Some(pg), Some(n)) = (e.page, e.pages) {
+                        o["page"] = json!(pg);
+                        o["pages"] = json!(n);
+                    }
+                    o
+                })
+                .collect(),
+        );
+    }
+    v
+}
+
+fn list_shapes_m(b: &Bridge, params: &Value) -> R {
+    with_project(b, p_opt_str(params, "project"), |p| {
+        let cards = all_cards(p)?;
+        let shapes = shape_rows(p, None)?;
+        Ok(json!({
+            "project": project_json(&p.root),
+            "total": shapes.len(),
+            "shapes": shapes.iter().map(|s| shape_json(s, &cards, false)).collect::<Vec<_>>(),
+        }))
+    })
+}
+
+fn get_shape_m(b: &Bridge, params: &Value) -> R {
+    let id = p_str(params, "shape_id")?;
+    with_project(b, p_opt_str(params, "project"), |p| {
+        let cards = all_cards(p)?;
+        let rows = shape_rows(p, Some(id))?;
+        let s = rows
+            .first()
+            .ok_or_else(|| McpErr::new("not_found", &format!("図形が見つかりません: {id}")))?;
+        Ok(shape_json(s, &cards, true))
     })
 }
 

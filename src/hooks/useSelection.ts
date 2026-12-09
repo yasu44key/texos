@@ -14,9 +14,11 @@ interface UseSelectionDeps {
   measuredNoteSize: (n: NoteInfo) => { w: number; h: number };
   // 開いたパネルを含むカードの実寸（パネルに掛かる矩形でも選択できるように）。
   measuredCardSize: (id: string) => { w: number; h: number };
+  /** 範囲にすっぽり入った「図形どうしをつなぐ線」の id（線は図形の選択に混ぜて持つ）。 */
+  lineHitsRef?: MutableRefObject<(rect: { x: number; y: number; w: number; h: number }) => string[]>;
 }
 
-export function useSelection({ objectsRef, notesRef, shapesRef, measuredNoteSize, measuredCardSize }: UseSelectionDeps) {
+export function useSelection({ objectsRef, notesRef, shapesRef, measuredNoteSize, measuredCardSize, lineHitsRef }: UseSelectionDeps) {
   // Rubber-band selection (group move).
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selectedRef = useRef<Set<string>>(selected);
@@ -69,6 +71,7 @@ export function useSelection({ objectsRef, notesRef, shapesRef, measuredNoteSize
             s.pos_y + s.height <= rect.y + rect.h
         )
         .map((s) => s.id);
+      if (lineHitsRef) hitShapes.push(...lineHitsRef.current(rect));
       const apply = (prev: Set<string>, hits: string[]) => {
         if (mode === "replace") return new Set(hits);
         if (mode === "add") return new Set([...prev, ...hits]);
@@ -83,7 +86,7 @@ export function useSelection({ objectsRef, notesRef, shapesRef, measuredNoteSize
       setSelectedNotes((prev) => apply(prev, hitNotes));
       setSelectedShapes((prev) => apply(prev, hitShapes));
     },
-    [objectsRef, notesRef, shapesRef, measuredNoteSize, measuredCardSize]
+    [objectsRef, notesRef, shapesRef, measuredNoteSize, measuredCardSize, lineHitsRef]
   );
 
   // v1.3 メモ２追加: Ctrl+クリックで選択を個別にトグル（追加／解除）。

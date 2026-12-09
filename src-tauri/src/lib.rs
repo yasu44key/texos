@@ -679,6 +679,8 @@ mod proc;
 mod project;
 mod runtime;
 mod shapes;
+mod shape_media;
+mod pdf_render;
 mod util;
 // v1.7 P1: Web の実身化（web_fetch。安全最小セットの共通関数を web_* 系で共用）。
 mod web;
@@ -716,6 +718,8 @@ pub(crate) use proc::*;
 pub(crate) use project::*;
 pub(crate) use runtime::*;
 pub(crate) use shapes::*;
+pub(crate) use shape_media::*;
+pub(crate) use pdf_render::{pdf_info, render_pdf_page};
 pub(crate) use util::*;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -962,6 +966,22 @@ pub fn run() {
             modularize_members,
             dissolve_op,
             set_shape_label,
+            set_shape_form,
+            set_shape_content,
+            set_shape_hit,
+            set_shape_line,
+            duplicate_shape_group,
+            import_shape_image,
+            import_shape_image_clipboard,
+            get_shape_image,
+            import_shape_doc,
+            get_shape_doc_page,
+            get_shape_doc_file,
+            open_shape_doc,
+            copy_shape_parts,
+            shape_clipboard_files,
+            import_shape_media,
+            get_shape_media_file,
             set_shape_z,
             delete_shape,
             os_icon::get_os_icon,
@@ -1154,8 +1174,19 @@ mod gc_tests {
                 rusqlite::params![db::now_ms()],
             )
             .unwrap();
+        // 段階3: 図形の中の画像の部品だけが指すブロブ（削除済みの図形でも）も生きている。
+        let in_shape = cas::store_bytes(&cas_root, b"shape-image").unwrap();
+        p.conn
+            .execute(
+                "INSERT INTO shapes (id,kind,pos_x,pos_y,width,height,created_at,content,deleted_at)
+                 VALUES ('s1','rect',0,0,10,10,0,?1,1)",
+                rusqlite::params![format!(
+                    r#"{{"v":1,"children":[{{"id":"e","type":"image","data":{{"blob":"{in_shape}"}}}}]}}"#
+                )],
+            )
+            .unwrap();
         let (orphans, total) = scan_orphan_cas(&p).unwrap();
-        assert_eq!(total, 3, "CAS には3ブロブある");
+        assert_eq!(total, 4, "CAS には4ブロブある");
         let orphan_hashes: Vec<String> = orphans
             .iter()
             .map(|(path, _)| {
@@ -1167,6 +1198,7 @@ mod gc_tests {
         assert_eq!(orphan_hashes, vec![orphan.clone()], "孤立は orphan のみ");
         assert!(!orphan_hashes.contains(&live));
         assert!(!orphan_hashes.contains(&trashed));
+        assert!(!orphan_hashes.contains(&in_shape));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

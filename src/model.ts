@@ -1,6 +1,7 @@
 // 共有データモデルと純粋ヘルパー（App.tsx から分離 — v1.3.2 リファクタリング）。
 // バックエンド（list_objects / list_notes）の行型と、型に依存する判定関数を置く。
 import type { ShapeInfo } from "./objects/ShapeCard";
+import { pointInShape } from "./shapes/hit";
 
 export interface VirtualBodyInfo {
   id: string;
@@ -222,10 +223,8 @@ export const SHAPE_COLORS: [string, string][] = [
 export function shapeCenterOn(child: ShapeInfo, parent: ShapeInfo): boolean {
   const cx = child.pos_x + child.width / 2;
   const cy = child.pos_y + child.height / 2;
-  return (
-    cx >= parent.pos_x && cx <= parent.pos_x + parent.width &&
-    cy >= parent.pos_y && cy <= parent.pos_y + parent.height
-  );
+  // 図形の表現力 段階1 §2.4: 親の実際の形で判定する。
+  return pointInShape(parent, cx, cy);
 }
 
 // v1.4 オートフロー⑤: 接続時型チェック。バックエンド flow.rs の mime_matches と
