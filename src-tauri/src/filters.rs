@@ -216,6 +216,41 @@ pub(crate) fn restore_filter_program(name: String, state: State<AppState>) -> Re
     std::fs::rename(&bak, &dst).map_err(|e| e.to_string())
 }
 
+/// 単体でコピーしても動かないスクリプトか（同梱させない理由の文を返す。問題なければ None）。
+/// npm が作る起動用スクリプト（npx.cmd / npm.cmd / グローバル導入したコマンドの .cmd など）は、
+/// 自分と同じフォルダの node_modules を呼ぶだけなので、1ファイルだけ写すと必ず壊れる。
+/// 名前ではなく中身で見分ける＝「自分の場所」を基準に「node_modules」を探すもの。
+fn bundle_blocker(src: &Path) -> Option<String> {
+    let ext = src
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "cmd" | "bat" | "ps1" | "") {
+        return None;
+    }
+    let meta = std::fs::metadata(src).ok()?;
+    if !meta.is_file() || meta.len() > 64 * 1024 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&std::fs::read(src).ok()?).to_lowercase();
+    let from_own_dir = ["%~dp0", "%dp0%", "$psscriptroot", "$basedir"]
+        .iter()
+        .any(|t| text.contains(t));
+    if !(from_own_dir && text.contains("node_modules")) {
+        return None;
+    }
+    let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Some(format!(
+        "{name} は同じフォルダの node_modules を呼び出すため、同梱（コピー）では動きません。同梱せず、環境変数 PATH から使ってください"
+    ))
+}
+
+/// 同梱できないプログラムならその理由を返す（設定ダイアログで「同梱」を止める）。
+#[tauri::command]
+pub(crate) fn filter_bundle_blocker(src: String) -> Option<String> {
+    bundle_blocker(Path::new(&src))
+}
+
 /// プログラムをプロジェクトに同梱（.texos/filters へコピー）。戻り値はファイル名。
 #[tauri::command]
 pub(crate) fn import_filter_program(src: String, state: State<AppState>) -> Result<String, String> {
@@ -224,6 +259,9 @@ pub(crate) fn import_filter_program(src: String, state: State<AppState>) -> Resu
     let srcp = Path::new(&src);
     if !srcp.is_file() {
         return Err(format!("ファイルが見つかりません: {src}"));
+    }
+    if let Some(reason) = bundle_blocker(srcp) {
+        return Err(reason);
     }
     let name = srcp
         .file_name()
@@ -491,7 +529,38 @@ pub(crate) fn update_filter_in(p: &Project, id: &str, spec: &str) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use super::helper_hint;
+    use super::{bundle_blocker, helper_hint};
+
+    /// 同梱の可否: npm の起動用スクリプトは止め、単体で動くものは通す。
+    #[test]
+    fn bundle_blocker_stops_npm_shims_only() {
+        let dir = std::env::temp_dir().join(format!("texos_bb_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            p
+        };
+        // Node.js 付属の npx.cmd
+        let npx = put("npx.cmd", r#"SET "NPX_CLI_JS=%~dp0/node_modules/npm/bin/npx-cli.js""#);
+        assert!(bundle_blocker(&npx).unwrap().contains("npx.cmd"));
+        // npm install -g が作る形（.cmd / .ps1 / 拡張子なし）
+        let g = put("tool.cmd", r#""%_prog%" "%dp0%\node_modules\tool\cli.js" %*"#);
+        assert!(bundle_blocker(&g).is_some());
+        let ps = put("tool.ps1", "& \"$basedir/node_modules/tool/cli.js\" $args");
+        assert!(bundle_blocker(&ps).is_some());
+        let sh = put("tool", "exec node \"$basedir/node_modules/tool/cli.js\" \"$@\"");
+        assert!(bundle_blocker(&sh).is_some());
+        // 自作のバッチ・絶対パスで呼ぶもの・exe・無いファイルは止めない
+        let own = put("own.bat", r#""%~dp0helper.exe" %1"#);
+        assert!(bundle_blocker(&own).is_none());
+        let abs = put("abs.cmd", r"node C:\app\node_modules\x\cli.js %*");
+        assert!(bundle_blocker(&abs).is_none());
+        let exe = put("a.exe", "%~dp0 node_modules");
+        assert!(bundle_blocker(&exe).is_none());
+        assert!(bundle_blocker(&dir.join("none.cmd")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// 既知ヘルパー辞書: 名前の正規化（.exe / 大文字小文字 / パス付き）を吸収して引ける。
     #[test]

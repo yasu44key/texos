@@ -179,6 +179,20 @@ export function FilterDialog({ initialLabel, initialSpec, onSave, onCancel, proj
   const alreadyBundled = resolvedPath.includes("\\.texos\\filters\\");
   const bundleSrc = path.trim() || resolvedPath;
 
+  // 単体コピーでは動かないもの（npx.cmd など）は同梱させない。理由は backend が中身を見て返す。
+  const [bundleBlock, setBundleBlock] = useState<string | null>(null);
+  useEffect(() => {
+    setBundleBlock(null);
+    if (!bundleSrc) return;
+    let alive = true;
+    invoke<string | null>("filter_bundle_blocker", { src: bundleSrc })
+      .then((r) => alive && setBundleBlock(r))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [bundleSrc]);
+
   const importProgram = async () => {
     const src = bundleSrc;
     if (!src) return;
@@ -335,9 +349,11 @@ export function FilterDialog({ initialLabel, initialSpec, onSave, onCancel, proj
               title={
                 alreadyBundled
                   ? "すでに .texos\\filters に同梱済みです"
-                  : "プログラムを .texos\\filters にコピーしてプロジェクトごと持ち運べるようにする（PATH空欄でも解決済みプログラムを同梱できます）"
+                  : bundleBlock
+                    ? bundleBlock
+                    : "プログラムを .texos\\filters にコピーしてプロジェクトごと持ち運べるようにする（PATH空欄でも解決済みプログラムを同梱できます）"
               }
-              disabled={!bundleSrc || alreadyBundled || resolved === "checking"}
+              disabled={!bundleSrc || alreadyBundled || !!bundleBlock || resolved === "checking"}
               onClick={() => void importProgram()}
             >
               同梱⬇
@@ -378,6 +394,14 @@ export function FilterDialog({ initialLabel, initialSpec, onSave, onCancel, proj
                   同梱解除
                 </button>
               )}
+            {/* 同梱できない理由（すでに同梱してしまった場合は「同梱解除」の案内も添える） */}
+            {bundleBlock && (
+              <span style={{ flexBasis: "100%", color: "#d8b87f" }}>
+                <Icon name="hint" style={{ marginRight: 4 }} />
+                {bundleBlock}
+                {alreadyBundled && "（「同梱解除」を押すと直ります）"}
+              </span>
+            )}
             {/* 既知ヘルパーなら入手案内を一行添える（軽量導入支援） */}
             {resolved === null && installHint && (
               <span style={{ flexBasis: "100%", color: "#d8b87f" }}><Icon name="hint" style={{ marginRight: 4 }} />{installHint}</span>

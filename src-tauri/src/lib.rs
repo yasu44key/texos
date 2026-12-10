@@ -936,6 +936,7 @@ pub fn run() {
             web::web_check_update_all,
             list_filter_programs,
             import_filter_program,
+            filter_bundle_blocker,
             remove_filter_program,
             restore_filter_program,
             list_filter_library,
