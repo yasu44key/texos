@@ -1,0 +1,90 @@
+/* Markdown・プログラムの整形表示（RichTextView）。どのテーマでも白い紙に描く。
+   App.css が全要素の余白を 0 にしているので、ここで付け直す。 */
+.tx-rich {
+  position: relative; /* 見出しの offsetTop の基準 */
+  height: var(--preview-body-h, 480px);
+  overflow: auto;
+  box-sizing: border-box;
+  background: #fff;
+  color: #1f2328;
+  font-size: 14px;
+  line-height: 1.65;
+  text-align: left;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.tx-md { padding: 16px 20px; overflow-wrap: break-word; }
+.tx-md > div > :first-child { margin-top: 0; }
+.tx-md h1, .tx-md h2, .tx-md h3, .tx-md h4, .tx-md h5, .tx-md h6 {
+  margin: 1.2em 0 0.5em;
+  text-align: left;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.tx-md h1 { font-size: 1.75em; padding-bottom: 0.25em; border-bottom: 2px solid #d1d9e0; }
+.tx-md h2 { font-size: 1.4em; padding-bottom: 0.2em; border-bottom: 1px solid #d1d9e0; }
+.tx-md h3 { font-size: 1.2em; }
+.tx-md h4 { font-size: 1.05em; }
+.tx-md h5 { font-size: 1em; }
+.tx-md h6 { font-size: 0.95em; color: #59636e; }
+.tx-md p, .tx-md ul, .tx-md ol, .tx-md blockquote, .tx-table, .tx-code, .tx-math { margin: 0 0 0.8em; }
+.tx-md ul, .tx-md ol { padding-left: 1.8em; }
+.tx-md li > ul, .tx-md li > ol { margin-bottom: 0; }
+.tx-md li + li { margin-top: 0.15em; }
+.tx-md li.tx-task { list-style: none; }
+.tx-md li.tx-task input { margin-left: -1.4em; margin-right: 0.3em; vertical-align: middle; }
+.tx-md blockquote { padding: 0.1em 1em; border-left: 4px solid #d1d9e0; color: #59636e; }
+.tx-md blockquote > :last-child { margin-bottom: 0; }
+.tx-md hr { margin: 1.4em 0; border: none; border-top: 2px solid #d1d9e0; }
+.tx-md a { color: #0969da; text-decoration: underline; cursor: pointer; }
+.tx-md img { max-width: 100%; }
+.tx-img-missing { color: #59636e; background: #f1f3f5; border-radius: 4px; padding: 1px 6px; }
+
+.tx-table { overflow-x: auto; }
+.tx-table table { border-collapse: collapse; }
+.tx-table th, .tx-table td { border: 1px solid #d1d9e0; padding: 5px 11px; min-width: 3em; }
+.tx-table th { background: #f1f3f5; font-weight: 700; }
+.tx-table tbody tr:nth-child(even) { background: #f8f9fb; }
+
+.tx-rich code, .tx-rich pre { font-family: ui-monospace, Consolas, "BIZ UDGothic", monospace; }
+.tx-md :not(pre) > code { font-size: 0.9em; background: #eff1f3; border-radius: 4px; padding: 0.15em 0.4em; }
+.tx-code { position: relative; background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px; }
+.tx-code pre { overflow-x: auto; padding: 12px 14px; font-size: 12.5px; line-height: 1.5; }
+.tx-code-lang { position: absolute; top: 3px; right: 8px; font-size: 10.5px; color: #59636e; user-select: none; -webkit-user-select: none; }
+
+.tx-math { display: block; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.tx-math .katex-display { margin: 0.3em 0; }
+
+/* プログラムのファイル: 左に行番号（横スクロールしても残る）。 */
+.tx-source { display: flex; align-items: flex-start; font-size: 12.5px; line-height: 1.5; }
+.tx-source pre { padding: 12px 14px; tab-size: 4; }
+.tx-source .tx-lines {
+  position: sticky;
+  left: 0;
+  flex: none;
+  min-height: 100%;
+  padding: 12px 8px 12px 12px;
+  text-align: right;
+  color: #8b949e;
+  background: #f6f8fa;
+  border-right: 1px solid #d1d9e0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 色分け（highlight.js）。 */
+.tx-rich .hljs-comment, .tx-rich .hljs-quote { color: #59636e; font-style: italic; }
+.tx-rich .hljs-keyword, .tx-rich .hljs-selector-tag, .tx-rich .hljs-type, .tx-rich .hljs-template-tag { color: #cf222e; }
+.tx-rich .hljs-string, .tx-rich .hljs-regexp, .tx-rich .hljs-meta .hljs-string { color: #0a3069; }
+.tx-rich .hljs-title, .tx-rich .hljs-section { color: #8250df; }
+.tx-rich .hljs-number, .tx-rich .hljs-literal, .tx-rich .hljs-attr, .tx-rich .hljs-attribute,
+.tx-rich .hljs-variable, .tx-rich .hljs-symbol, .tx-rich .hljs-meta, .tx-rich .hljs-selector-class,
+.tx-rich .hljs-selector-id, .tx-rich .hljs-selector-attr { color: #0550ae; }
+.tx-rich .hljs-built_in, .tx-rich .hljs-bullet { color: #953800; }
+.tx-rich .hljs-name, .tx-rich .hljs-addition { color: #116329; }
+.tx-rich .hljs-addition { background: #dafbe1; }
+.tx-rich .hljs-deletion { color: #82071e; background: #ffebe9; }
+.tx-rich .hljs-emphasis { font-style: italic; }
+.tx-rich .hljs-strong { font-weight: 700; }

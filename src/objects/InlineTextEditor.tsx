@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { panelMouseDown } from "./panelResize";
+import { cornerHandleStyle, panelMouseDown, usePanelResize, widthHandleStyle } from "./panelResize";
+import type { RichKind } from "../media/richKind";
+// 整形表示（markdown-it・KaTeX・highlight.js）は重いので、見せる時だけ読み込む。
+const RichTextView = lazy(() => import("./RichTextView").then((m) => ({ default: m.RichTextView })));
+
+/** 整形表示があるパネルの、はじめの大きさ（App.tsx の layoutSize も同じ値を使う）。 */
+export const RICH_W = 520;
+export const RICH_H = 480;
 
 interface Props {
   /** committed file path to edit (edit mode). Omitted in read-only view mode. */
@@ -15,7 +22,13 @@ interface Props {
   top: number;
   /** panel width (v1.3.1, user-resizable; persisted by the parent) */
   width?: number | null;
-  onResizeEnd?: (width: number) => void;
+  /** 整形表示があるもの（rich）だけ: 中身の高さ。ほかは従来どおり入力欄の下端で変える。 */
+  height?: number | null;
+  /** Markdown・プログラムなら「整形表示 / 編集」を切り替えられる。null = ただのテキスト。 */
+  rich?: RichKind | null;
+  /** 「キャンバスで編集」「編集」を選んだ回数。増えたら編集（原文）に切り替える。 */
+  editNonce?: number;
+  onResizeEnd?: (width: number, height?: number) => void;
   onClose: () => void;
   onSaved?: () => void;
 }
@@ -33,6 +46,9 @@ export function InlineTextEditor({
   onRequestEdit,
   top,
   width = null,
+  height = null,
+  rich = null,
+  editNonce = 0,
   onResizeEnd,
   onClose,
   onSaved,
@@ -42,34 +58,20 @@ export function InlineTextEditor({
   // v1.4.13 仮身の閲覧で推定したエンコ名（UTF-8 以外のときだけバッジ表示）。
   const [encoding, setEncoding] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [panelW, setPanelW] = useState(width ?? 360);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  // 幅変更ドラッグ（右端）。確定時に親へ通知して永続化。
-  const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    e.preventDefault();
-    const layer = (e.currentTarget as HTMLElement).closest<HTMLElement>("[data-canvas-layer]");
-    const scale = parseFloat(layer?.style.getPropertyValue("--canvas-scale") || "1") || 1;
-    const startX = e.clientX;
-    const startW = panelW;
-    let curW = startW;
-    const onMove = (me: globalThis.MouseEvent) => {
-      curW = Math.max(220, startW + (me.clientX - startX) / scale);
-      if (panelRef.current) panelRef.current.style.width = `${curW}px`;
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      const w = Math.round(curW);
-      setPanelW(w);
-      if (w !== startW) onResizeEnd?.(w);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
+  const { w: panelW, h: bodyH, panelRef, startWidthDrag, startCornerDrag } = usePanelResize({
+    width: width ?? (rich ? RICH_W : 360),
+    height: height ?? RICH_H,
+    minW: 220,
+    onEnd: onResizeEnd,
+  });
+  // Markdown と、読むだけのプログラムは整形表示で開く。編集できるプログラムは従来どおり原文で開く。
+  const [formatted, setFormatted] = useState(
+    !!rich && editNonce === 0 && (rich.kind === "markdown" || readOnly)
+  );
+  useEffect(() => {
+    if (editNonce > 0) setFormatted(false);
+  }, [editNonce]);
 
   useEffect(() => {
     // v1.3.9: read-only view loads LIVE content by id (no commit); edit loads the file.
@@ -90,6 +92,7 @@ export function InlineTextEditor({
         .then((t) => {
           setContent(t);
           setLoaded(true);
+          if (!t.trim()) setFormatted(false); // 空の新しいファイルは、すぐ書けるように原文で開く
         })
         .catch((e) => {
           setContent(`(読み込みに失敗: ${e})`);
@@ -122,6 +125,8 @@ export function InlineTextEditor({
         left: 0,
         top,
         width: panelW,
+        // 中身の高さ（整形表示と入力欄で共通）。右下をつまんでいる間は usePanelResize が直接書き換える。
+        ...(rich ? { ["--preview-body-h" as string]: `${bodyH}px` } : {}),
         background: "var(--panel-bg, #101820)",
         border: `1px solid ${readOnly ? "var(--panel-border, #3a4658)" : "#2f6b5e"}`,
         borderRadius: 8,
@@ -147,7 +152,16 @@ export function InlineTextEditor({
             ? `閲覧（読み取り専用）${encoding && encoding !== "UTF-8" ? ` ・ ${encoding} 推定` : ""}`
             : `${fileName}${dirty ? " *" : ""}`}
         </span>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+          {rich && (
+            <button
+              onClick={() => setFormatted((v) => !v)}
+              style={btn("#3a5a8a")}
+              title={formatted ? (readOnly ? "書かれているままの文字を見せます" : "書かれているままの文字を編集します") : "見出し・表・数式・コードを整えて見せます（保存前の内容も見られます）"}
+            >
+              {!formatted ? "整形表示" : readOnly ? "原文" : "編集"}
+            </button>
+          )}
           {readOnly ? (
             <button
               onClick={() => onRequestEdit?.()}
@@ -173,6 +187,15 @@ export function InlineTextEditor({
           <button onClick={onClose} style={btn("#5a2f3a")} title={readOnly ? "閉じる" : "保存せず閉じる"}>✕</button>
         </div>
       </div>
+      {rich && formatted &&
+        (loaded ? (
+          <Suspense fallback={<div style={bodyLoading}>読み込み中...</div>}>
+            <RichTextView text={content} kind={rich} objId={objId} />
+          </Suspense>
+        ) : (
+          <div style={bodyLoading}>読み込み中...</div>
+        ))}
+      {/* 整形表示の間も消さずに隠すだけ＝入力の「元に戻す」の履歴が残る。 */}
       <textarea
         ref={taRef}
         value={loaded ? content : "読み込み中..."}
@@ -191,10 +214,11 @@ export function InlineTextEditor({
         }}
         spellCheck={false}
         style={{
+          display: rich && formatted ? "none" : "block",
           width: "100%",
-          height: 220,
+          height: rich ? "var(--preview-body-h)" : 220,
           boxSizing: "border-box",
-          resize: "vertical",
+          resize: rich ? "none" : "vertical",
           background: "var(--panel-input-bg, #0b1116)",
           border: "none",
           outline: "none",
@@ -206,21 +230,23 @@ export function InlineTextEditor({
         }}
       />
       {/* width-resize handle on the right edge (v1.3.1) */}
-      <div
-        onMouseDown={startResize}
-        title="横幅を変更"
-        style={{
-          position: "absolute",
-          right: 0,
-          top: 0,
-          bottom: 0,
-          width: 7,
-          cursor: "ew-resize",
-        }}
-      />
+      {rich ? (
+        // 右端の帯はスクロールバーに重なるので、整形表示があるものは右下の角だけ（Word・PDF と同じ）。
+        <div onMouseDown={startCornerDrag} title="サイズを変更" style={cornerHandleStyle} />
+      ) : (
+        <div onMouseDown={startWidthDrag} title="横幅を変更" style={widthHandleStyle} />
+      )}
     </div>
   );
 }
+
+const bodyLoading: React.CSSProperties = {
+  height: "var(--preview-body-h)",
+  boxSizing: "border-box",
+  padding: 20,
+  fontSize: 12,
+  color: "var(--panel-muted, #7a8aa6)",
+};
 
 function btn(bg: string): React.CSSProperties {
   return {

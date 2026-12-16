@@ -440,3 +440,148 @@ pub(crate) fn write_text_file(path: String, text: String) -> Result<(), String> 
     std::fs::write(&path, text).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------------
+// Markdown の中の画像（整形表示 RichTextView 用）
+// ---------------------------------------------------------------------------
+
+/// これより大きい画像は見せない（base64 で渡すので、画面が固まるのを避ける）。
+const TEXT_IMAGE_MAX: u64 = 30 * 1024 * 1024;
+
+fn text_image_mime(path: &Path) -> Option<&'static str> {
+    Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        _ => return None,
+    })
+}
+
+/// 本文に書かれた画像の場所 `src` を、カード `id` のファイルのそばから探す。
+/// 探す順: 実身のフォルダ → 取り込み元のフォルダ（実身にすると本文だけが写るので、絵は元の場所に
+/// 残っている）→ 仮身なら指し先のカードについて同じ順。
+/// 本文は他人が書いたものかもしれないので、画像の拡張子だけを許し、ネットワーク上の場所
+/// （\\server\… 。触るだけで相手のサーバへ認証情報が送られうる）は見に行かない。
+pub(crate) fn find_text_image(p: &Project, id: &str, src: &str) -> Option<PathBuf> {
+    let src = src.trim().replace('/', "\\");
+    if src.starts_with("\\\\") || text_image_mime(Path::new(&src)).is_none() {
+        return None;
+    }
+    let b = src.as_bytes();
+    if b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+        return Some(PathBuf::from(&src)).filter(|f| f.is_file());
+    }
+    // 「C:a.png」やストリーム「a:b.png」は扱わない。先頭の \ は .md のフォルダからとみなす。
+    if src.contains(':') {
+        return None;
+    }
+    let rel = src.trim_start_matches('\\');
+
+    let mut card = Some(id.to_string());
+    for _ in 0..16 {
+        let cid = card.take()?;
+        let (committed, origin, window_of): (Option<String>, Option<String>, Option<String>) = p
+            .conn
+            .query_row(
+                "SELECT committed_path, origin_path, window_of FROM virtual_bodies WHERE id = ?1",
+                rusqlite::params![cid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        for file in [committed, origin].into_iter().flatten().filter(|s| !s.is_empty()) {
+            if let Some(dir) = Path::new(&load_path(&p.root, &file)).parent() {
+                let f = dir.join(rel);
+                if f.is_file() {
+                    return Some(f);
+                }
+            }
+        }
+        card = window_of;
+    }
+    None
+}
+
+/// Markdown の中の手元の画像を data URL で返す。見つからなければ None（画面は名前だけを出す）。
+#[tauri::command(async)]
+pub(crate) fn read_text_image(id: String, src: String, state: State<AppState>) -> Result<Option<String>, String> {
+    let found = {
+        let guard = state.current.lock().unwrap();
+        let p = guard.as_ref().ok_or("プロジェクトが開かれていません")?;
+        find_text_image(p, &id, &src)
+    };
+    let Some(path) = found else { return Ok(None) };
+    let Some(mime) = text_image_mime(&path) else { return Ok(None) };
+    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > TEXT_IMAGE_MAX {
+        return Err("画像が大きすぎます（30MB まで）".into());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(Some(format!("data:{};base64,{}", mime, b64)))
+}
+
+#[cfg(test)]
+mod text_image_tests {
+    use super::*;
+
+    fn add_card(p: &Project, id: &str, committed: Option<&Path>, origin: Option<&Path>, window_of: Option<&str>) {
+        let s = |x: Option<&Path>| x.map(|v| v.to_string_lossy().to_string());
+        p.conn
+            .execute(
+                "INSERT OR IGNORE INTO real_bodies (id, mime_type, size, created_at) VALUES ('h','text/markdown',1,1)",
+                [],
+            )
+            .unwrap();
+        p.conn
+            .execute(
+                "INSERT INTO virtual_bodies (id, real_id, label, pos_x, pos_y, created_at, committed_path, origin_path, window_of)
+                 VALUES (?1,'h',?1,0,0,1,?2,?3,?4)",
+                rusqlite::params![id, s(committed), s(origin), window_of],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn finds_images_beside_the_text_and_refuses_the_rest() {
+        let base = std::env::temp_dir().join(format!("texos_textimg_{}", uuid()));
+        let (root, src) = (base.join("proj"), base.join("元"));
+        std::fs::create_dir_all(src.join("images")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let pic = src.join("images").join("図 1.png");
+        std::fs::write(&pic, b"x").unwrap();
+        std::fs::write(src.join("secret.txt"), b"x").unwrap();
+        std::fs::write(base.join("up.JPG"), b"x").unwrap();
+        let p = open_project_at(&root).unwrap();
+        let origin = src.join("a.md");
+        add_card(&p, "view", None, Some(&origin), None);
+        add_card(&p, "real", Some(&root.join("a.md")), Some(&origin), None);
+        add_card(&p, "win", None, None, Some("real"));
+        add_card(&p, "loop", None, None, Some("loop"));
+
+        // 仮身・実身（元のフォルダへ）・仮身の仮身のどれからも見つかる。
+        for id in ["view", "real", "win"] {
+            let f = find_text_image(&p, id, "images/図 1.png").expect(id);
+            assert_eq!(std::fs::canonicalize(f).unwrap(), std::fs::canonicalize(&pic).unwrap());
+        }
+        assert!(find_text_image(&p, "view", "./images\\図 1.png").is_some());
+        assert!(find_text_image(&p, "view", "/images/図 1.png").is_some());
+        assert!(find_text_image(&p, "view", "../up.JPG").is_some());
+        assert!(find_text_image(&p, "view", &pic.to_string_lossy()).is_some());
+        // 実身のそばにあれば、そちらが先。
+        std::fs::create_dir_all(root.join("images")).unwrap();
+        std::fs::write(root.join("images").join("図 1.png"), b"y").unwrap();
+        assert_eq!(std::fs::read(find_text_image(&p, "real", "images/図 1.png").unwrap()).unwrap(), b"y");
+
+        for bad in ["images/無い.png", "secret.txt", "//server/share/a.png", "\\\\server\\a.png", "/\\server/a.png", "C:a.png", "images", ""] {
+            assert!(find_text_image(&p, "view", bad).is_none(), "{bad}");
+        }
+        assert!(find_text_image(&p, "loop", "a.png").is_none());
+        assert!(find_text_image(&p, "no-such-card", "a.png").is_none());
+        drop(p);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

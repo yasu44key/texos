@@ -861,6 +861,7 @@ pub fn run() {
             commit_note_to_file,
             read_text_file,
             read_view_text,
+            read_text_image,
             write_text_file,
             paste_clipboard,
             copy_objects_to_clipboard,

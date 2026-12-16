@@ -156,6 +156,8 @@ import {
   buildLineMenu,
 } from "./ui/menuBuilder";
 import { IconText } from "./ui/icons";
+import { richKindOf } from "./media/richKind";
+import { RICH_H, RICH_W } from "./objects/InlineTextEditor";
 import "./App.css";
 
 interface CommitAllWarning {
@@ -3061,6 +3063,18 @@ function App() {
     [handleDeleteObject]
   );
 
+  // 編集を選んだ回数（カードごと）。Markdown は整形表示で開くので、編集を選んだ時は原文に切り替える。
+  // パネルを閉じたら忘れる（次にダブルクリックで開いた時は、また整形表示から）。
+  const [editNonce, setEditNonce] = useState<Map<string, number>>(new Map());
+  const forgetEdit = useCallback((id: string) => {
+    setEditNonce((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
   // Double-click / 開く. Project objects navigate; files commit+open.
   // v1.3.9 ①: ダブルクリック＝閲覧（非破壊）。実身化・実行・編集は一切しない。
   // 「そのカードが何であるかを、状態を変えずに覗く」。重い動詞（編集／実行）は明示操作。
@@ -3157,6 +3171,7 @@ function App() {
         // 旧「ダブルクリック＝実身にする」の名残で×ボタンだけが閉じる手段だった。
         // テキストは未コミットなら読取専用、実身なら編集パネル（ObjectCard が分岐）。
         const isOpen = expandedRef.current.has(id);
+        if (isOpen) forgetEdit(id);
         invoke("set_expanded", { id, expanded: !isOpen }).catch(() => {});
         setExpanded((prev) => {
           const next = new Set(prev);
@@ -3178,7 +3193,7 @@ function App() {
         invoke("view_temp", { id }).catch((e) => console.error("view_temp failed", e));
       }
     },
-    [handleEditFilter, handleFeedDrop, handleRunLauncher]
+    [handleEditFilter, handleFeedDrop, handleRunLauncher, forgetEdit]
   );
 
   // Place a reference to an existing project as a project-object card.
@@ -3805,6 +3820,7 @@ function App() {
         await invoke("set_expanded", { id, expanded: true });
         await refresh();
         if (!wasCommitted) setTouched((prev) => new Set(prev).add(id));
+        setEditNonce((prev) => new Map(prev).set(id, (prev.get(id) ?? 0) + 1));
         setExpanded((prev) => new Set(prev).add(id));
       } catch (e) {
         console.error("edit-in-canvas failed", e);
@@ -3838,12 +3854,13 @@ function App() {
 
   const handleCollapse = useCallback((id: string) => {
     invoke("set_expanded", { id, expanded: false }).catch(() => {});
+    forgetEdit(id);
     setExpanded((prev) => {
       const next = new Set(prev);
       next.delete(id);
       return next;
     });
-  }, []);
+  }, [forgetEdit]);
 
   // Expand a read-only view (image preview / audio player) — no commit needed.
   // 閲覧のみではシグナルは変えない (仮身=琥珀のまま / 実身=グレーのまま).
@@ -4636,6 +4653,8 @@ function App() {
         return { w, h: CARD_H + 8 + Math.round(w * (460 / 420)) };
       }
       if (isPdf) return { w: o.panel_w ?? 480, h: CARD_H + 8 + (o.panel_h ?? 600) + 40 };
+      if (richKindOf(o.mime_type, o.ext))
+        return { w: o.panel_w ?? RICH_W, h: CARD_H + 8 + (o.panel_h ?? RICH_H) + 40 };
       if (isTextMime(o.mime_type, o.ext)) return { w: o.panel_w ?? 360, h: CARD_H + 8 + 270 };
       return { w: CARD_W, h: CARD_H };
     },
@@ -8335,6 +8354,7 @@ function App() {
             editPath={obj.committed_path}
             panelW={obj.panel_w}
             panelH={obj.panel_h}
+            editNonce={editNonce.get(obj.id)}
             onPanelResize={handlePanelResize}
             zIndex={cardZ(obj.id)}
             selected={selected.has(obj.id)}

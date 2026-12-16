@@ -17,6 +17,7 @@ const GlbPreview = lazy(() =>
   import("./GlbPreview").then((m) => ({ default: m.GlbPreview }))
 );
 import { isTextMime, type RunAlert } from "../model";
+import { richKindOf } from "../media/richKind";
 import { VoiceStatus } from "./VoiceStatus";
 import { AgentBadge, AgentPanel } from "./AgentPanel";
 import { startCtrlCloneDrag } from "./ctrlCloneDrag";
@@ -88,8 +89,10 @@ interface Props {
   editPath?: string | null;
   /** width of the text editor panel (v1.3.1, user-resizable)。v1.5.16 から各プレビューの幅も共用 */
   panelW?: number | null;
-  /** height of resizable previews (v1.5.16, PDF/Doc のみ。画像・動画はアスペクト追従) */
+  /** height of resizable previews (v1.5.16, PDF/Doc・整形表示のテキスト。画像・動画はアスペクト追従) */
   panelH?: number | null;
+  /** 「キャンバスで編集」を選んだ回数。増えたらテキストパネルを編集（原文）にする。 */
+  editNonce?: number;
   onPanelResize?: (id: string, width: number, height?: number) => void;
   onCollapse?: (id: string) => void;
   onAfterSave?: () => void;
@@ -390,7 +393,7 @@ function ObjectCardImpl({
   isLauncher = false, launcherPath = null,
   filterRef = null,
   ext = null, memo = null, expanded = false, editPath = null,
-  panelW = null, panelH = null, onPanelResize,
+  panelW = null, panelH = null, editNonce = 0, onPanelResize,
   zIndex = 0, selected = false, onToggleSelect, onCtrlClone, onSelectConnected, onSelect, onGroupDragStart,
   onMoveEnd, onDragLive, onStartLink, onDragOut, onOpen, onRenameTitle, onCollapse, onAfterSave, onRequestEdit, onRunFlow,
   onToggleOpPause,
@@ -427,6 +430,9 @@ function ObjectCardImpl({
   ].includes(lowExt);
   // v2.0 t23d Phase 2: glb/gltf は three.js のインライン 3D ビューア（汎用・出所不問）。
   const isGlb = ["glb", "gltf"].includes(lowExt) || mimeType.startsWith("model/gltf");
+
+  // Markdown・プログラムは、テキストパネルの中で整形表示に切り替えられる。
+  const rich = richKindOf(mimeType, ext);
 
   useEffect(() => {
     let alive = true;
@@ -1126,7 +1132,10 @@ function ObjectCardImpl({
           onRequestEdit={() => onRequestEdit?.(id)}
           top={CARD_H + 8}
           width={panelW}
-          onResizeEnd={(w) => onPanelResize?.(id, w)}
+          height={panelH}
+          rich={rich}
+          editNonce={editNonce}
+          onResizeEnd={(w, h) => onPanelResize?.(id, w, h)}
           onClose={() => onCollapse?.(id)}
           onSaved={() => onAfterSave?.()}
         />
