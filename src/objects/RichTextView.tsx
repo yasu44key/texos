@@ -14,6 +14,9 @@ export function RichTextView({ text, kind, objId }: { text: string; kind: RichKi
     () => (lang == null ? markdownToHtml(text) : highlightCode(text, lang)),
     [text, lang]
   );
+  // React は、このオブジェクトが毎回新しいと、中身が同じでも HTML を入れ直す。そうなると下で差し替えた
+  // 画像も、選んでいた文字も消える（カードを動かす・大きさを変えるだけで起きる）ので、使い回す。
+  const inner = useMemo(() => ({ __html: html }), [html]);
   const lineNos = useMemo(
     () => (lang == null ? "" : text.replace(/\n$/, "").split("\n").map((_, i) => i + 1).join("\n")),
     [text, lang]
@@ -90,11 +93,11 @@ export function RichTextView({ text, kind, objId }: { text: string; kind: RichKi
       onAuxClick={onLink}
     >
       {lang == null ? (
-        <div dangerouslySetInnerHTML={{ __html: html }} />
+        <div dangerouslySetInnerHTML={inner} />
       ) : (
         <>
           <pre className="tx-lines" aria-hidden>{lineNos}</pre>
-          <pre><code dangerouslySetInnerHTML={{ __html: html }} /></pre>
+          <pre><code dangerouslySetInnerHTML={inner} /></pre>
         </>
       )}
     </div>
