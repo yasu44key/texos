@@ -1893,6 +1893,17 @@ fn list_jobs_m(b: &Bridge) -> R {
 mod tests {
     use super::*;
 
+    /// V2.4 段階0d: create_card の説明（src/catalog/texos_tools.json）に、ここで受け付ける設定キーが全部書いてあるか。
+    /// キーの許可はこのファイル、AI 向けの説明は台帳、の2か所にあるので食い違いをここで見る。
+    #[test]
+    fn create_card_description_lists_accepted_keys() {
+        let t = crate::catalog::texos_tools().iter().find(|t| t["name"] == "create_card").unwrap();
+        let d = t["inputSchema"]["properties"]["settings"]["description"].as_str().unwrap();
+        for k in AI_KEYS.iter().chain(BUILTIN_KEYS) {
+            assert!(d.contains(k), "create_card の settings の説明に {k} がありません");
+        }
+    }
+
     #[test]
     fn same_root_normalizes() {
         assert!(same_root(Path::new(r"C:\A\B"), Path::new(r"c:/a/b/")));

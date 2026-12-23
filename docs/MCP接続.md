@@ -2,6 +2,8 @@
 
 > 初版 2026-10-15。実装＝`src-tauri/src/mcp_bridge.rs`（TexoS 側の口）＋
 > `scripts/texos_mcp.py`（MCP サーバー・stdio）。通しテスト＝`scripts/texos_mcp_selftest.py`。
+> 2026-12-23（V2.4 段階0d）: 道具の定義（名前・説明・引数の形・instructions）は `src/catalog/texos_tools.json` に移した。
+> 道具を足すときは、その台帳に1件＋`mcp_bridge.rs` の `dispatch` に1行。`cargo test --lib catalog::` が両者の食い違いを教える。
 
 これまでエージェントは「TexoS を終了して Python ビルダーで DB を組む」（規約 §3-8）か
 「Computer Use で画面を操作する」しかなかった。MCP 接続は3つ目の道で、

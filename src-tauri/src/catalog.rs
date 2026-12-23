@@ -130,6 +130,38 @@ pub(crate) fn output_mime(name: &str, format: Option<&str>) -> Option<String> {
     }
 }
 
+// --- TexoS 自身の道具（src/catalog/texos_tools.json・V2.4 段階0d）-------------------------------
+
+/// 道具の台帳の本体。MCP の口（scripts/texos_mcp.py）も同じファイルを読む。
+pub(crate) const TOOLS_JSON: &str = include_str!("../../src/catalog/texos_tools.json");
+
+fn tools_catalog() -> &'static serde_json::Value {
+    static T: OnceLock<serde_json::Value> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut v: serde_json::Value =
+            serde_json::from_str(TOOLS_JSON).expect("src/catalog/texos_tools.json を読めません");
+        // 説明文の {mcp_builtins} を、内蔵カードの台帳の mcp.creatable の名前で埋める。
+        let names = mcp_creatable_names().join(", ");
+        for t in v["tools"].as_array_mut().into_iter().flatten() {
+            if let Some(d) = t["description"].as_str().filter(|d| d.contains("{mcp_builtins}")) {
+                t["description"] = d.replace("{mcp_builtins}", &names).into();
+            }
+        }
+        v
+    })
+}
+
+/// 道具の一覧（MCP の tools/list と同じ形＋TexoS だけが使う `_texos`）。
+pub(crate) fn texos_tools() -> &'static [serde_json::Value] {
+    tools_catalog()["tools"].as_array().map(|a| a.as_slice()).unwrap_or(&[])
+}
+
+/// 道具の作用: read（読むだけ）/ write（プロジェクトを変える）/ run（実行する）。知らない道具は None。
+#[allow(dead_code)] // 段階1（スキルカード）で使う。
+pub(crate) fn tool_effect(name: &str) -> Option<&'static str> {
+    texos_tools().iter().find(|t| t["name"] == name).and_then(|t| t["_texos"]["effect"].as_str())
+}
+
 /// コンストラクタの指南（python/construct_guide.md）で、内蔵カードの一覧を差し込む印。
 pub(crate) const GUIDE_PLACEHOLDER: &str =
     "<!-- texos:builtin-guide 台帳 src/catalog/builtins.json の guide から TexoS が差し込む（construct.rs） -->";
@@ -320,6 +352,36 @@ mod tests {
                 b.name
             );
         }
+    }
+
+    /// 道具の台帳の名前が mcp_bridge.rs の dispatch のメソッドと1対1か、作用の区分が読み取り専用の印と合うか。
+    #[test]
+    fn tools_match_mcp_dispatch() {
+        let src = include_str!("mcp_bridge.rs");
+        let start = src.find("fn dispatch(").unwrap();
+        let body = &src[start..];
+        let body = &body[body.find("match method {").unwrap()..body.find("        _ => Err(").unwrap()];
+        let methods: HashSet<&str> = body
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix('"'))
+            .filter_map(|l| l.split_once("\" =>").map(|(n, _)| n))
+            .collect();
+        let tools: HashSet<&str> = texos_tools().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        // ping は MCP の口（texos_mcp.py）が接続を確かめる内部用。道具としては見せない。
+        let methods: HashSet<&str> = methods.into_iter().filter(|m| *m != "ping").collect();
+        assert!(methods.len() >= 20, "dispatch のメソッドを {} 件しか読めませんでした", methods.len());
+        assert_eq!(tools, methods, "道具の台帳と dispatch のメソッドが違います");
+        for t in texos_tools() {
+            let name = t["name"].as_str().unwrap();
+            let effect = t["_texos"]["effect"].as_str().unwrap_or_else(|| panic!("{name}: _texos.effect がありません"));
+            assert!(["read", "write", "run"].contains(&effect), "{name}: 知らない effect {effect}");
+            let ro = t["annotations"]["readOnlyHint"].as_bool().unwrap_or(false);
+            assert_eq!(ro, effect == "read", "{name}: readOnlyHint と effect が合いません");
+            assert!(t["inputSchema"]["type"] == "object", "{name}: inputSchema がありません");
+            assert!(!t["description"].as_str().unwrap().contains('{'), "{name}: 説明に埋め残しがあります");
+        }
+        assert_eq!(tool_effect("run_card"), Some("run"));
+        assert_eq!(tool_effect("no_such_tool"), None);
     }
 
     /// 逆向き: run_builtin が知っている名前が台帳にあるか。
