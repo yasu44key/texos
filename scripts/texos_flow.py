@@ -627,7 +627,8 @@ class Project:
                 )
             if b == "ai" and not spec.get("model"):
                 errs.append(f"[{c['label']}] AIカードに model がありません")
-            if b == "ai" and n == 0:
+            # 対話カードはパネルで話すので、入力が無くてよい。
+            if b == "ai" and n == 0 and spec.get("mode") != "chat":
                 errs.append(f"[{c['label']}] AIカードに入力がありません")
             if b == "ai" and not (spec.get("system") or "").strip() and not any(
                 t == cid and r == "system" for _, t, r in self._edges
