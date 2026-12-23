@@ -327,6 +327,32 @@ pub struct FilterSpec {
     /// という場面のためのカード単位の正式スイッチ（記録カードを内蔵した形）。
     #[serde(default)]
     pub emit_mid: Option<String>,
+    // --- V2.4 段階1: スキルカード（builtin:"skill"）---
+    /// 道具の出どころ。今は "texos"（TexoS 自身）だけ。段階2で同じ PC の MCP サーバーを足す。
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub skill_source: Option<String>,
+    /// できること: "read" | "write"（既定）| "all"。
+    #[serde(default)]
+    pub skill_level: Option<String>,
+    /// 使わせる道具の名前（空＝skill_level の範囲の全部）。
+    #[serde(default)]
+    pub skill_tools: Option<Vec<String>>,
+    /// 使う前に人へ確認する道具（実行する道具は、書かなくても必ず確認する）。
+    #[serde(default)]
+    pub skill_confirm: Option<Vec<String>>,
+    /// いつ・どう使うかのメモ（AI の指示に足す）。
+    #[serde(default)]
+    pub skill_usage: Option<String>,
+    /// "off" なら、使った道具の記録を変換の出力に書かない。
+    #[serde(default)]
+    pub skill_log: Option<String>,
+    /// 1つの返事の中で道具を使ってよい回数（既定 8）。
+    #[serde(default)]
+    pub max_tool_steps: Option<u32>,
+    /// AI カードの実行時に、つながっているスキルカードから作って入れる（保存はしない）。
+    #[serde(skip)]
+    pub toolset: Option<std::sync::Arc<crate::skill::ToolSet>>,
 }
 
 /// v1.8 ③: 答え付箋の「質問行」の目印。`>` で始まる行は**質問であって答えではない**ので、
@@ -398,6 +424,8 @@ pub struct EdgeAttrs {
     ///
     /// `"answer"` = v1.8 ③問い合わせカードの**答え箱**（付箋 → 問い合わせカード）。
     /// `"system"` と同じく通常入力に数えない。付箋が空なら「まだ答えていない」。
+    ///
+    /// `"skill"` = V2.4 スキルカード → AI カード。道具を持たせる線で、通常入力に数えない。
     #[serde(default)]
     pub role: Option<String>,
 }
@@ -1232,6 +1260,7 @@ fn prepare_ai_run(
         },
         notes,
         thinking_returned: false,
+        tool_calls: vec![],
     };
     (plan, rec)
 }
@@ -1395,14 +1424,26 @@ pub fn run_ai(spec: &FilterSpec, input: &[u8]) -> Result<(Vec<u8>, String, Strin
 /// 非対応エラーの実行条件もログに書ける）。
 /// v1.11 cancel（中断ボタン／MCP cancel_job）が立てば接続を閉じて Err("中断されました")。
 /// 以前は一括 HTTP で応答完走まで止まらなかった → 受信をストリームにして行ごとに見る。
+#[cfg(test)]
 pub fn run_ai_rec(
     spec: &FilterSpec,
     input: &[u8],
     cancel: &std::sync::atomic::AtomicBool,
     rec: &mut Option<crate::ai_models::AiRunRecord>,
 ) -> Result<(Vec<u8>, String, String), String> {
+    run_ai_tools(spec, input, cancel, rec, &mut |_, _| Err("この実行では道具を使えません".into()))
+}
+
+/// V2.4 run_ai_rec ＋道具（spec.toolset があるときだけ使う）。exec が道具を実際に動かす。
+pub fn run_ai_tools(
+    spec: &FilterSpec,
+    input: &[u8],
+    cancel: &std::sync::atomic::AtomicBool,
+    rec: &mut Option<crate::ai_models::AiRunRecord>,
+    exec: &mut crate::skill::ToolExec,
+) -> Result<(Vec<u8>, String, String), String> {
     std::thread::scope(|s| {
-        s.spawn(|| run_ai_blocking(spec, input, cancel, rec))
+        s.spawn(|| run_ai_blocking(spec, input, cancel, rec, exec))
             .join()
             .map_err(|_| "AI実行スレッドが異常終了しました".to_string())?
     })
@@ -1413,6 +1454,7 @@ fn run_ai_blocking(
     input: &[u8],
     cancel: &std::sync::atomic::AtomicBool,
     rec: &mut Option<crate::ai_models::AiRunRecord>,
+    exec: &mut crate::skill::ToolExec,
 ) -> Result<(Vec<u8>, String, String), String> {
     let provider = spec.provider.as_deref().unwrap_or("ollama");
     let model = spec
@@ -1437,33 +1479,18 @@ fn run_ai_blocking(
     }
     messages.push(serde_json::json!({ "role": "user", "content": user }));
 
-    // v1.8.9 能力の確認と思考パラメータの決定（記録の雛形はここで rec へ）。
-    let (plan, record) = prepare_ai_run(spec, provider, model);
-    let r = rec.insert(record);
-
     // 本文は生のまま全部つなぎ、最後に <think> をまとめて落とす（一括時代と同じ結果）。
     // 別フィールドで来る思考（message.thinking / reasoning_content）は読み捨てて記録だけ。
-    let mut content = String::new();
-    let mut thinking = false;
-    let cancelled = stream_ai_chat(spec, provider, model, &plan, &messages, cancel, &mut |k, t| {
-        match k {
-            ChatChunk::Content => content.push_str(t),
-            ChatChunk::Thinking => thinking = true,
-        }
-    })?;
-    if thinking {
-        r.thinking_returned = true;
-    }
-    if cancelled {
+    // v1.8.6 変換カードの出力は下流のフィルタが食べる → 思考は必ず落とす。
+    // think を解さないサーバや、think を無視して本文に混ぜるモデルへの保険でもある。
+    let (turn, log) = converse(spec, provider, model, messages, cancel, rec, exec, &mut |_, _, _| {})?;
+    if turn.cancelled {
         // 「中断＝出力は破棄」の既存契約（書きかけは返さない）。
         return Err("中断されました".into());
     }
-
-    // v1.8.6 変換カードの出力は下流のフィルタが食べる → 思考は必ず落とす。
-    // think を解さないサーバや、think を無視して本文に混ぜるモデルへの保険でもある。
-    let stripped = strip_think_blocks(&content);
-    if stripped != content {
-        r.thinking_returned = true;
+    let mut stripped = turn.text;
+    if !log.is_empty() && spec.toolset.as_ref().is_some_and(|t| t.log) {
+        stripped.push_str(&crate::skill::log_md(&log));
     }
 
     Ok((stripped.into_bytes(), "md".into(), "text/markdown".into()))
@@ -1689,27 +1716,11 @@ fn run_t23d_blocking(spec: &FilterSpec, image: &[u8]) -> Result<(Vec<u8>, String
     Ok((bytes, "glb".into(), "model/gltf-binary".into()))
 }
 
-/// 本文として届いた断片をタグ分離に通し、確定分を配信・累積する。
-/// サーバが思考を分けてくれる場合でも通す — 分けてくれない場合との分岐を増やさないため、
-/// そして think を無視して本文に <think> を混ぜるモデルが実在するため。
-fn emit_content(
-    raw: &str,
-    sp: &mut ThinkSplitter,
-    full: &mut String,
-    on_token: &mut dyn FnMut(ChatChunk, &str),
-) {
-    for (kind, t) in sp.push(raw) {
-        if kind == ChatChunk::Content {
-            full.push_str(&t);
-        }
-        on_token(kind, &t);
-    }
-}
-
 /// v1.11 AI のストリーム受信の本体（対話と変換で共用）。送信本体の組み立て・送信・
 /// SSE / NDJSON の解読までを行い、届いた断片を on_delta へ渡す:
 ///   Content ＝本文の生の断片（<think> タグの分離は呼び出し側）
 ///   Thinking ＝別フィールドで届いた思考（message.thinking / reasoning_content）
+/// tools を渡すと道具の定義を送り、AI が頼んできた呼び出しを calls に集める（V2.4）。
 /// cancel を見たら応答を drop して接続を閉じ Ok(true)（＝中断）を返す。完走は Ok(false)。
 /// tokio 文脈外のスレッドから呼ぶこと（reqwest::blocking）。
 fn stream_ai_chat(
@@ -1718,6 +1729,8 @@ fn stream_ai_chat(
     model: &str,
     plan: &crate::ai_models::ThinkPlan,
     messages: &[serde_json::Value],
+    tools: Option<&[serde_json::Value]>,
+    calls: &mut Vec<crate::skill::ToolCall>,
     cancel: &std::sync::atomic::AtomicBool,
     on_delta: &mut dyn FnMut(ChatChunk, &str),
 ) -> Result<bool, String> {
@@ -1744,6 +1757,9 @@ fn stream_ai_chat(
         // v1.9.2 汎用 OpenAI互換もカードで「送る」にしたときは届く（plan_think）。
         if let Some(e) = &plan.reasoning_effort {
             body["reasoning_effort"] = serde_json::json!(e);
+        }
+        if let Some(t) = tools {
+            body["tools"] = serde_json::json!(t);
         }
         apply_extra_params(&mut body, spec)?;
         let resp = client
@@ -1792,6 +1808,7 @@ fn stream_ai_chat(
                         on_delta(ChatChunk::Content, tok);
                     }
                 }
+                collect_openai_calls(&delta["tool_calls"], calls);
             }
         }
     } else {
@@ -1811,6 +1828,9 @@ fn stream_ai_chat(
         // v1.8.9 送る値は能力に応じて plan_think が決める（非対応モデルには送らない）。
         if let Some(t) = &plan.ollama_think {
             body["think"] = t.clone();
+        }
+        if let Some(t) = tools {
+            body["tools"] = serde_json::json!(t);
         }
         apply_extra_params(&mut body, spec)?;
         let resp = client
@@ -1850,6 +1870,19 @@ fn stream_ai_chat(
                         on_delta(ChatChunk::Content, tok);
                     }
                 }
+                // V2.4 道具の呼び出し（Ollama は1件ずつ完成した形で届く。引数は JSON のまま）。
+                for c in v["message"]["tool_calls"].as_array().into_iter().flatten() {
+                    let f = &c["function"];
+                    calls.push(crate::skill::ToolCall {
+                        id: c["id"].as_str().unwrap_or_default().to_string(),
+                        name: f["name"].as_str().unwrap_or_default().to_string(),
+                        args: match &f["arguments"] {
+                            serde_json::Value::Null => "{}".into(),
+                            serde_json::Value::String(s) => s.clone(),
+                            a => a.to_string(),
+                        },
+                    });
+                }
                 if v["done"].as_bool().unwrap_or(false) {
                     break;
                 }
@@ -1857,6 +1890,128 @@ fn stream_ai_chat(
         }
     }
     Ok(false)
+}
+
+/// OpenAI 互換の道具の呼び出しは断片で届く: 最初の断片に id と名前、続きに引数の文字列の切れ端。
+/// index でどの呼び出しの続きかを見分ける（index を付けないサーバーは、id があれば新しい呼び出し）。
+fn collect_openai_calls(deltas: &serde_json::Value, calls: &mut Vec<crate::skill::ToolCall>) {
+    for d in deltas.as_array().into_iter().flatten() {
+        let id = d["id"].as_str().unwrap_or_default();
+        let at = match d["index"].as_u64() {
+            Some(i) => i as usize,
+            None if calls.is_empty() || !id.is_empty() => calls.len(),
+            None => calls.len() - 1,
+        };
+        if at > calls.len() + 64 {
+            continue; // 壊れた index で巨大な配列を作らない
+        }
+        while calls.len() <= at {
+            calls.push(Default::default());
+        }
+        let c = &mut calls[at];
+        if c.id.is_empty() {
+            c.id = id.to_string();
+        }
+        if c.name.is_empty() {
+            c.name = d["function"]["name"].as_str().unwrap_or_default().to_string();
+        }
+        c.args.push_str(d["function"]["arguments"].as_str().unwrap_or_default());
+    }
+}
+
+/// 道具つきの Ollama 実行で、文脈の長さ（num_ctx）が未指定のときに送る値。既定の長さだと、道具の
+/// 定義だけで一杯になり、黙って頭から切られて指示が消える。
+const TOOLS_NUM_CTX: u32 = 16384;
+
+/// AI と1回やり取りする（V2.4: 道具があれば、使い終わるまで往復する）。対話と変換で共用。
+/// `on_part(次の返事が始まった, 種別, 断片)` は、思考タグを分けたあとの断片を受ける。
+/// 返すのは最後の返事（本文に思考は含まない）と、使った道具の記録。rec は送信前に入る。
+#[allow(clippy::too_many_arguments)]
+fn converse(
+    spec: &FilterSpec,
+    provider: &str,
+    model: &str,
+    mut messages: Vec<serde_json::Value>,
+    cancel: &std::sync::atomic::AtomicBool,
+    rec: &mut Option<crate::ai_models::AiRunRecord>,
+    exec: &mut crate::skill::ToolExec,
+    on_part: &mut dyn FnMut(bool, ChatChunk, &str),
+) -> Result<(crate::skill::Turn, Vec<crate::skill::ToolLog>), String> {
+    let set = spec.toolset.clone().filter(|t| !t.tools.is_empty());
+    let ollama = !is_openai_compat(provider);
+    let mut own;
+    let mut spec = spec;
+    let widened = set.is_some() && ollama && spec.num_ctx.filter(|n| *n > 0).is_none();
+    if widened {
+        own = spec.clone();
+        own.num_ctx = Some(TOOLS_NUM_CTX);
+        spec = &own;
+    }
+    // v1.8.9 能力の確認と思考パラメータの決定（記録の雛形はここで rec へ）。
+    let (plan, record) = prepare_ai_run(spec, provider, model);
+    let r = rec.insert(record);
+    // 能力が分からないモデルには、道具に対応しているものとして送る。
+    let native = r.capabilities.map(|c| c.tools) != Some(crate::ai_models::Tri::No);
+    if let Some(t) = &spec.toolset {
+        r.notes.extend(t.notes.iter().cloned());
+    }
+    if set.is_some() {
+        r.sent.tools = native;
+        if !native {
+            r.notes.push("モデルが道具に非対応（capabilities）のため、道具は文章でのやり取りで渡しました".into());
+        }
+        if widened {
+            r.notes.push(format!("道具の定義が入るよう num_ctx を {TOOLS_NUM_CTX} にしました（カードで指定すればその値）"));
+        }
+    }
+
+    let saw_thinking = std::cell::Cell::new(false);
+    let mut turns = 0u32;
+    let mut send = |msgs: &[serde_json::Value], tools: Option<&[serde_json::Value]>| {
+        let mut turn = crate::skill::Turn::default();
+        // 本文に混ざる <think>…</think> の分離器（チャンク境界で割れても落とさない）。
+        let mut sp = ThinkSplitter::new();
+        let mut raw = String::new();
+        let mut thinking = String::new();
+        let mut fresh = turns > 0;
+        turns += 1;
+        let mut part = |k: ChatChunk, t: &str| {
+            if k == ChatChunk::Thinking {
+                saw_thinking.set(true);
+            }
+            on_part(std::mem::take(&mut fresh), k, t);
+        };
+        let mut calls = Vec::new();
+        turn.cancelled = stream_ai_chat(spec, provider, model, &plan, msgs, tools, &mut calls, cancel, &mut |k, t| match k {
+            ChatChunk::Content => {
+                raw.push_str(t);
+                for (kind, t) in sp.push(t) {
+                    part(kind, &t);
+                }
+            }
+            ChatChunk::Thinking => {
+                thinking.push_str(t);
+                part(ChatChunk::Thinking, t);
+            }
+        })?;
+        // 保留中の端切れ（未完のタグ・中断時の書きかけ）を取りこぼさない。
+        if let Some((kind, t)) = sp.flush() {
+            part(kind, &t);
+        }
+        turn.text = strip_think_blocks(&raw);
+        turn.thinking = thinking;
+        turn.calls = calls;
+        Ok(turn)
+    };
+    let mut log = Vec::new();
+    let res = match &set {
+        Some(t) => crate::skill::run_loop(t, native, ollama, &mut messages, cancel, &mut send, exec, &mut log),
+        None => send(&messages, None),
+    };
+    // 途中で失敗しても、そこまでに使った道具は記録に残す。
+    r.tool_calls = log.clone();
+    r.thinking_returned = saw_thinking.get();
+    Ok((res?, log))
 }
 
 /// v1.4.1 チャット: ストリーミング応答。messages は system を含む会話履歴全体。
@@ -1882,8 +2037,23 @@ pub fn run_ai_chat_stream_rec(
     spec: &FilterSpec,
     messages: &[serde_json::Value],
     cancel: &std::sync::atomic::AtomicBool,
-    outer_on_token: &mut dyn FnMut(ChatChunk, &str),
+    on_token: &mut dyn FnMut(ChatChunk, &str),
     rec: &mut Option<crate::ai_models::AiRunRecord>,
+) -> Result<String, String> {
+    run_ai_chat_tools(spec, messages, cancel, &mut |_, k, t| on_token(k, t), rec, &mut |_, _| {
+        Err("この会話では道具を使えません".into())
+    })
+}
+
+/// V2.4 run_ai_chat_stream_rec ＋道具（spec.toolset があるときだけ使う）。
+/// on_part の1つめは「道具を使ったあとの、次の返事が始まった」印（表示を切り替えるため）。
+pub fn run_ai_chat_tools(
+    spec: &FilterSpec,
+    messages: &[serde_json::Value],
+    cancel: &std::sync::atomic::AtomicBool,
+    on_part: &mut dyn FnMut(bool, ChatChunk, &str),
+    rec: &mut Option<crate::ai_models::AiRunRecord>,
+    exec: &mut crate::skill::ToolExec,
 ) -> Result<String, String> {
     let provider = spec.provider.as_deref().unwrap_or("ollama");
     let model = spec
@@ -1892,37 +2062,20 @@ pub fn run_ai_chat_stream_rec(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("AIフィルタにモデルが指定されていません")?;
-
-    // v1.8.9 能力の確認と思考パラメータの決定（記録の雛形はここで rec へ）。
-    let (plan, record) = prepare_ai_run(spec, provider, model);
-    *rec = Some(record);
-    // 応答に思考が含まれていたかを記録する（中身は保存しない）。
-    let saw_thinking = std::cell::Cell::new(false);
-    let mut on_token_rec = |k: ChatChunk, t: &str| {
-        if k == ChatChunk::Thinking {
-            saw_thinking.set(true);
-        }
-        outer_on_token(k, t)
-    };
-    let on_token: &mut dyn FnMut(ChatChunk, &str) = &mut on_token_rec;
-
-    let mut full = String::new();
-    // 本文に混ざる <think>…</think> の分離器（チャンク境界で割れても落とさない）。
-    let mut sp = ThinkSplitter::new();
     // 中断時は書きかけまでを返す（対話の既存挙動。呼び出し側が cancel を見て扱う）。
-    stream_ai_chat(spec, provider, model, &plan, messages, cancel, &mut |k, t| match k {
-        ChatChunk::Content => emit_content(t, &mut sp, &mut full, on_token),
-        ChatChunk::Thinking => on_token(ChatChunk::Thinking, t),
-    })?;
-    // 保留中の端切れ（未完のタグ・中断時の書きかけ）を取りこぼさない。
-    if let Some((kind, t)) = sp.flush() {
-        if kind == ChatChunk::Content {
-            full.push_str(&t);
+    let mut full = String::new();
+    let (turn, _) = converse(spec, provider, model, messages.to_vec(), cancel, rec, exec, &mut |fresh, k, t| {
+        if fresh {
+            full.clear();
         }
-        on_token(kind, &t);
-    }
-    if let Some(r) = rec.as_mut() {
-        r.thinking_returned = saw_thinking.get();
+        if k == ChatChunk::Content {
+            full.push_str(t);
+        }
+        on_part(fresh, k, t);
+    })?;
+    // 上限に達したときの文は断片としては届かないので、返事の本文から取る。
+    if !turn.cancelled && spec.toolset.is_some() {
+        return Ok(turn.text);
     }
     Ok(full)
 }
@@ -3354,6 +3507,35 @@ mod tests {
         assert!(spec(r#"{"builtin":"text_diff"}"#).is_aggregate());
         assert!(spec(r#"{"builtin":"text_paste"}"#).is_aggregate());
         assert!(!spec(r#"{"builtin":"text_sort"}"#).is_aggregate());
+    }
+
+    /// V2.4 OpenAI 互換の道具の呼び出しは断片で届く。2件が混ざっても、index が無くても組み立てる。
+    #[test]
+    fn openai_tool_calls_are_assembled_from_fragments() {
+        let run = |ds: &[serde_json::Value]| {
+            let mut c = vec![];
+            ds.iter().for_each(|d| collect_openai_calls(d, &mut c));
+            c.into_iter().map(|c| (c.id, c.name, c.args)).collect::<Vec<_>>()
+        };
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            run(&[
+                serde_json::json!([{"index":0,"id":"a","function":{"name":"x","arguments":""}}]),
+                serde_json::json!([{"index":0,"function":{"arguments":"{\"k\":"}}]),
+                serde_json::json!([{"index":1,"id":"b","function":{"name":"y","arguments":"{}"}}]),
+                serde_json::json!([{"index":0,"function":{"arguments":"1}"}}]),
+                serde_json::Value::Null,
+            ]),
+            [s("a", "x", "{\"k\":1}"), s("b", "y", "{}")]
+        );
+        assert_eq!(
+            run(&[
+                serde_json::json!([{"id":"a","function":{"name":"x","arguments":"{"}}]),
+                serde_json::json!([{"function":{"arguments":"}"}}]),
+                serde_json::json!([{"id":"b","function":{"name":"y","arguments":"{}"}}]),
+            ]),
+            [s("a", "x", "{}"), s("b", "y", "{}")]
+        );
     }
 
     /// 自己完結コマンド判定: {out}/{out_noext} を書かない外部・ジェネレータは fire-and-forget

@@ -30,6 +30,8 @@ pub(crate) struct ChatTokenEvent {
     /// v1.8.6 true＝思考（Thinking）の断片。パネルは折りたたみで表示するだけで、
     /// 履歴JSON にも MDログにも残さない（次ターンのコンテキストにも入れない）。
     thinking: bool,
+    /// V2.4 道具を使ったあとの、次の返事の最初の断片（パネルは書きかけの表示を入れ替える）。
+    fresh: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -123,6 +125,13 @@ pub(crate) fn render_transcript(ai_label: &str, msgs: &[&ChatMsg], with_labels: 
             other => other,
         };
         md.push_str(&format!("{who}:\n{}\n\n", m.content));
+        // V2.4 使った道具（スキルカード）。AI へ送る履歴（content）には入れず、読む人のログにだけ書く。
+        for t in m.meta.iter().flat_map(|r| &r.tool_calls) {
+            md.push_str(&format!("> 使った道具: {}\n", t.line()));
+        }
+        if m.meta.as_ref().is_some_and(|r| !r.tool_calls.is_empty()) {
+            md.push('\n');
+        }
     }
     md
 }
@@ -398,6 +407,10 @@ pub(crate) fn collect_context(
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             break;
         }
+        // V2.4 スキルカードは資料ではなく道具（ai_chat_send_inner が別に集める）。
+        if kind.as_deref() == Some("filter") && crate::skill::is_skill_card(p, vid) {
+            continue;
+        }
         // 上流の評価結果を得て when/carry を適用（flow_run と同じ意味論・簡略版）。
         let up: Option<EvalOut> = if kind.as_deref() == Some("filter") {
             eval_filter(state, app, p, vid, &mut visited, &mut memo, &mut report, job, &mut ctx)
@@ -545,6 +558,65 @@ pub(crate) fn ai_chat_send(
     result
 }
 
+/// V2.4 道具の様子をパネルへ知らせる（state: confirm / run / done / error）。
+#[derive(Serialize, Clone)]
+struct ChatToolEvent {
+    id: String,
+    state: &'static str,
+    seq: u64,
+    name: String,
+    args: String,
+    /// 確認するときの、相手のカードの名前。
+    target: Option<String>,
+}
+
+/// AI 対話カードが道具を1つ使う。確認の要るものは、パネルで人が許すまで待つ。
+#[allow(clippy::too_many_arguments)]
+fn run_chat_tool(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    job: &Job,
+    root: &Path,
+    id: &str,
+    ep_key: &str,
+    permit: &mut Option<crate::Permit>,
+    t: &crate::skill::Tool,
+    args: &serde_json::Value,
+) -> Result<String, String> {
+    let target = t.confirm.then(|| crate::mcp_bridge::target_label(root, args)).flatten();
+    let show = |st: &'static str, seq: u64| {
+        let _ = app.emit(
+            "ai-chat-tool",
+            ChatToolEvent { id: id.into(), state: st, seq, name: t.name.clone(), args: args.to_string(), target: target.clone() },
+        );
+    };
+    if t.confirm {
+        // 人を待つ間と、フローを実行する間は AI の枠を返す（同じ接続先の AI カードを実行できるように）。
+        *permit = None;
+    }
+    let out = if t.confirm
+        && !crate::skill::ask_person(id, &t.name, args, target.clone(), &job.cancel, |v| show("confirm", v.seq))
+    {
+        Err("人がこの道具を使うことを断りました。同じ道具を頼み直さず、別の方法を考えるか、できなかったと伝えてください".to_string())
+    } else {
+        show("run", 0);
+        if t.name == "run_card" {
+            crate::mcp_bridge::run_card_and_wait(root, args, &job.cancel)
+        } else {
+            crate::mcp_bridge::call_tool(root, &t.name, args)
+        }
+    };
+    show(if out.is_ok() { "done" } else { "error" }, 0);
+    // 続きを書かせるために枠を取り直す（ほかの AI の実行が終わるまで待つ・中断で抜ける）。
+    while permit.is_none() && !job.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        *permit = state.resources.ai_sem(ep_key).try_acquire();
+        if permit.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ai_chat_send_inner(
     app: &tauri::AppHandle,
@@ -564,6 +636,14 @@ fn ai_chat_send_inner(
     // v1.4.4 マルチコンテキスト: 接続カードを毎ターン収集（編集が即反映）。上流フィルタの
     // 評価は資源セマフォに乗る（このジョブの permit 保持はノード実行中だけ）。
     let context = collect_context(state, app, &jp, &id, job);
+
+    // V2.4 スキルカード: つながっている分の道具を渡す。
+    let skills = crate::skill::connected(&jp, &id);
+    let mut spec = spec.clone();
+    if !skills.is_empty() {
+        spec.toolset = Some(std::sync::Arc::new(crate::skill::build(&skills)));
+    }
+    let spec = &spec;
 
     let user = message.trim().to_string();
     if user.is_empty() {
@@ -639,7 +719,7 @@ fn ai_chat_send_inner(
     // **後**に取る — 上流に同一エンドポイントの AI ノードがいても自分の permit と衝突しない。
     // 使用中は即拒否＋案内（凍結 §11.2。フロー AI ノードと相互排他）。
     let ep_key = normalize_endpoint(&flow::effective_ai_endpoint(spec));
-    let ai_permit = state.resources.ai_sem(&ep_key).try_acquire().ok_or_else(|| {
+    let mut ai_permit = Some(state.resources.ai_sem(&ep_key).try_acquire().ok_or_else(|| {
         let e = format!(
             "AIエンドポイント（{ep_key}）は使用中です。実行中のAI処理の完了を待つか中断してください"
         );
@@ -648,24 +728,28 @@ fn ai_chat_send_inner(
             ChatDoneEvent { id: id.clone(), error: Some(e.clone()) },
         );
         e
-    })?;
+    })?);
 
     // ストリーミングは tokio 文脈外の素のOSスレッドで（run_ai と同じ理由）。
     // 中断フラグはこのジョブのもの（ジョブ別＝毎回新品なのでリセット不要）。
     let mut rec: Option<crate::ai_models::AiRunRecord> = None;
     let result = std::thread::scope(|s| {
         s.spawn(|| {
-            let mut on_token = |kind: flow::ChatChunk, tok: &str| {
+            let mut on_part = |fresh: bool, kind: flow::ChatChunk, tok: &str| {
                 let _ = app.emit(
                     "ai-chat-token",
                     ChatTokenEvent {
                         id: id.clone(),
                         delta: tok.to_string(),
                         thinking: kind == flow::ChatChunk::Thinking,
+                        fresh,
                     },
                 );
             };
-            flow::run_ai_chat_stream_rec(spec, &messages, &job.cancel, &mut on_token, &mut rec)
+            let mut exec = |t: &crate::skill::Tool, a: &serde_json::Value| {
+                run_chat_tool(app, state, job, root, &id, &ep_key, &mut ai_permit, t, a)
+            };
+            flow::run_ai_chat_tools(spec, &messages, &job.cancel, &mut on_part, &mut rec, &mut exec)
         })
         .join()
         .map_err(|_| "AI実行スレッドが異常終了しました".to_string())?
@@ -748,7 +832,7 @@ pub(crate) fn ai_context_labels(state: State<AppState>, id: String) -> Result<Ve
     let mut stmt = p
         .conn
         .prepare(
-            "SELECT v.label, COALESCE(v.mime_type, r.mime_type, ''), COALESCE(v.ext, r.ext, '')
+            "SELECT v.label, COALESCE(v.mime_type, r.mime_type, ''), COALESCE(v.ext, r.ext, ''), v.id
              FROM relations rel
              JOIN virtual_bodies v ON v.id = rel.from_id AND v.deleted_at IS NULL
              JOIN real_bodies r ON r.id = v.real_id
@@ -762,13 +846,16 @@ pub(crate) fn ai_context_labels(state: State<AppState>, id: String) -> Result<Ve
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     Ok(rows
         .filter_map(|r| r.ok())
-        .map(|(label, mime, ext)| {
-            let kind = if is_image(&mime, &ext) {
+        .map(|(label, mime, ext, vid)| {
+            let kind = if crate::skill::is_skill_card(p, &vid) {
+                "skill"
+            } else if is_image(&mime, &ext) {
                 "image"
             } else if is_textual(&mime, &ext) {
                 "text"

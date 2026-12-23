@@ -132,6 +132,9 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
   const [contextLabels, setContextLabels] = useState<
     { label: string; kind: string }[]
   >([]); // v1.4.4 接続資料（kind: image|text|other）
+  // V2.4 スキルカード: このターンで使った道具と、人の確認を待っている道具。
+  const [tools, setTools] = useState<{ name: string; args: string; state: "run" | "done" | "error" }[]>([]);
+  const [asking, setAsking] = useState<{ seq: number; name: string; args: string; target?: string | null } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // v1.8.9 抜粋の書き出し: 吹き出しのチェック（履歴の何番目か）と「You:/AI: 見出しを付ける」。
   // 選択はパネルを閉じれば消える（書き出した MD が残る）。見出しの有無だけ覚えておく。
@@ -182,6 +185,23 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
     reload();
   }, [reload]);
 
+  // V2.4 確認を待っている間にパネルを閉じて開き直しても、確認を出し直す。
+  useEffect(() => {
+    invoke<{ seq: number; name: string; args: string; target?: string | null } | null>("ai_tool_pending", { id: objId })
+      .then((p) => {
+        if (!p) return;
+        setAsking(p);
+        setBusy(true);
+      })
+      .catch(() => {});
+  }, [objId]);
+
+  const answerTool = (allow: boolean) => {
+    if (!asking) return;
+    invoke("ai_tool_answer", { seq: asking.seq, allow }).catch(() => {});
+    setAsking(null);
+  };
+
   // ストリーミングイベント購読（このカード id 宛だけ拾う）。
   useEffect(() => {
     let alive = true;
@@ -190,13 +210,39 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
       if (alive) unlisteners.push(u);
       else u();
     };
-    listen<{ id: string; delta: string; thinking?: boolean }>("ai-chat-token", (e) => {
+    listen<{ id: string; delta: string; thinking?: boolean; fresh?: boolean }>("ai-chat-token", (e) => {
       if (e.payload.id !== objId) return;
+      // V2.4 道具を使ったあとの次の返事: 書きかけの表示を入れ替える（残るのは最後の返事だけ）。
+      if (e.payload.fresh) {
+        setStreaming("");
+        setThinking(null);
+      }
       if (e.payload.thinking) setThinking((prev) => (prev ?? "") + e.payload.delta);
       else setStreaming((prev) => (prev ?? "") + e.payload.delta);
     }).then(keep);
+    listen<{ id: string; state: "confirm" | "run" | "done" | "error"; seq: number; name: string; args: string; target?: string | null }>(
+      "ai-chat-tool",
+      (e) => {
+        if (e.payload.id !== objId) return;
+        const { state, seq, name, args, target } = e.payload;
+        if (state === "confirm") {
+          setAsking({ seq, name, args, target });
+          return;
+        }
+        setAsking(null);
+        setTools((prev) => {
+          if (state === "run") return [...prev, { name, args, state }];
+          const last = prev[prev.length - 1];
+          // 断られた道具は run を通らないので、ここで行を足す。
+          if (last?.state !== "run") return [...prev, { name, args, state }];
+          return [...prev.slice(0, -1), { ...last, state }];
+        });
+      }
+    ).then(keep);
     listen<{ id: string; error: string | null }>("ai-chat-done", (e) => {
       if (e.payload.id !== objId) return;
+      setTools([]);
+      setAsking(null);
       setBusy(false);
       setStreaming(null);
       setThinking(null); // 思考は残さない（保存もしない）
@@ -220,7 +266,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [history, streaming, thinking, thinkOpen]);
+  }, [history, streaming, thinking, thinkOpen, tools, asking]);
 
   const send = useCallback(() => {
     const text = input.trim();
@@ -230,6 +276,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
     setBusy(true);
     setStreaming("");
     setThinking(null);
+    setTools([]);
     setHistory((prev) => [...prev, { role: "user", content: text }]); // 楽観表示
     invoke<string>("ai_chat_send", { id: objId, message: text }).catch((e) => {
       setError(String(e));
@@ -296,6 +343,9 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
       .catch((e) => setError(String(e)));
   };
 
+  const docs = contextLabels.filter((c) => c.kind !== "skill");
+  const skillCards = contextLabels.filter((c) => c.kind === "skill");
+
   const onKey = (e: React.KeyboardEvent) => {
     // Enter=送信 / Shift+Enter=改行（チャットの定石）。
     if (e.key === "Enter" && !e.shiftKey) {
@@ -352,7 +402,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
       {/* v1.4.4 接続中の文脈カード（矢印を引いた順 = 資料の順番） */}
       {contextLabels.length > 0 && (
         <div
-          title="このカードへ矢印で繋いだカードを資料として参照します（接続順）"
+          title="このカードへ矢印で繋いだカードを資料として参照します（接続順）。スキルカードは、AI が使える道具になります"
           style={{
             padding: "4px 8px",
             fontSize: 11,
@@ -364,14 +414,24 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
             textOverflow: "ellipsis",
           }}
         >
-          <Icon name="paperclip" style={{ marginRight: 4 }} />資料:{" "}
-          {contextLabels.map((c, i) => (
+          {docs.length > 0 && (
+            <>
+              <Icon name="paperclip" style={{ marginRight: 4 }} />資料:{" "}
+            </>
+          )}
+          {docs.map((c, i) => (
             <span key={i}>
               {i > 0 && " → "}
               <Icon name={c.kind === "image" ? "image" : c.kind === "text" ? "text" : "help"} size={12} style={{ marginRight: 2 }} />
               {c.label}
             </span>
           ))}
+          {/* V2.4 スキルカードは資料ではなく道具 */}
+          {skillCards.length > 0 && (
+            <span style={{ marginLeft: docs.length > 0 ? 10 : 0 }}>
+              <Icon name="puzzle" size={12} style={{ marginRight: 4 }} />道具: {skillCards.map((c) => c.label).join("・")}
+            </span>
+          )}
         </div>
       )}
 
@@ -511,7 +571,32 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
             live={busy && !streaming}
           />
         )}
-        {streaming != null && <Bubble role="assistant" content={streaming + "▋"} />}
+        {tools.map((t, i) => (
+          <div key={`tool${i}`} title={t.args} style={{ fontSize: 11, color: "var(--panel-muted, #9fc9b3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <IconText icon="puzzle" gap={4}>
+              {t.name}（{t.state === "run" ? "使っています…" : t.state === "done" ? "済み" : "できませんでした"}）
+            </IconText>
+          </div>
+        ))}
+        {asking && (
+          <div style={{ border: "1px solid #b08a3a", borderRadius: 6, padding: 8, fontSize: 12, color: "var(--panel-text, #d6e8dd)" }}>
+            <div style={{ marginBottom: 4 }}>
+              <IconText icon="puzzle" gap={4}>
+                {asking.name === "run_card"
+                  ? `AI がカードを実行しようとしています: ${asking.target ?? "（見つからないカード）"}`
+                  : `AI がこの道具を使おうとしています: ${asking.name}${asking.target ? `（${asking.target}）` : ""}`}
+              </IconText>
+            </div>
+            <div style={{ fontFamily: "Consolas, monospace", fontSize: 11, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 120, overflowY: "auto", marginBottom: 6 }}>
+              {asking.args}
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button onClick={() => answerTool(true)} style={hdrBtn()}>使う</button>
+              <button onClick={() => answerTool(false)} style={hdrBtn()}>使わない</button>
+            </div>
+          </div>
+        )}
+        {streaming != null && !asking && <Bubble role="assistant" content={streaming + "▋"} />}
       </div>
 
       {error && (

@@ -1019,6 +1019,108 @@
       }
     },
     {
+      "name": "skill",
+      "title": "スキル（AI に道具を持たせる）",
+      "trace_name": "スキル",
+      "group": "ai",
+      "effect": "project",
+      "output": {
+        "mime": null
+      },
+      "no_output": true,
+      "dryrun": {
+        "unsupported": "スキルカード（AI カードに道具を持たせる設定で、実行するものではない）"
+      },
+      "dialog": {
+        "title": "スキル（AI に道具を持たせる）",
+        "fixed": {
+          "skill_source": "texos"
+        },
+        "note": "AI カード（変換・対話）へ矢印でつなぐと、その AI が TexoS を操作できるようになります（カードの一覧を見る・付箋を作る・矢印を引く など）。\nこの矢印は入力に数えません。何枚でもつなげます。\nカードやフローの「実行」は、毎回あなたに確認してから使います。確認はチャットのパネルに出るので、AI 対話カードでだけ使えます（フローの中の AI カードには渡しません）。\n道具を使えるモデル（能力に「ツール」があるもの）が向いています。無いモデルには文章でのやり取りで渡します。",
+        "fields": [
+          {
+            "key": "skill_level",
+            "label": "できること",
+            "type": "select",
+            "default": "write",
+            "options": [
+              {
+                "value": "read",
+                "label": "見るだけ"
+              },
+              {
+                "value": "write",
+                "label": "見る・直す（付箋やカードを作る・つなぐ）"
+              },
+              {
+                "value": "all",
+                "label": "見る・直す・実行する（実行は毎回確認）"
+              }
+            ],
+            "hint": "「直す」の多くは Ctrl+Z で戻せます。"
+          },
+          {
+            "key": "skill_usage",
+            "label": "使い方",
+            "type": "textarea",
+            "optional": true,
+            "placeholder": "いつ・どう使うか（例: まずカードの一覧を見る。新しい付箋は既存のカードの右に置く）",
+            "hint": "AI の指示に足されます。"
+          },
+          {
+            "key": "skill_tools",
+            "label": "道具を絞る",
+            "type": "text",
+            "asList": true,
+            "optional": true,
+            "placeholder": "空欄=上で選んだ範囲の全部（例: list_cards,read_card_text,create_note）",
+            "hint": "カンマ区切り。小さいモデルは、道具を数個に絞ると迷いにくくなります。"
+          },
+          {
+            "key": "skill_confirm",
+            "label": "確認する道具",
+            "type": "text",
+            "asList": true,
+            "optional": true,
+            "placeholder": "空欄=実行だけ確認（例: update_card,import_file）",
+            "hint": "ここに書いた道具も、使う前に毎回あなたに確認します。"
+          },
+          {
+            "key": "max_tool_steps",
+            "label": "回数の上限",
+            "type": "number",
+            "default": 8,
+            "min": 1,
+            "max": 50,
+            "hint": "1つの返事の中で、AI が道具を使ってよい回数です。"
+          },
+          {
+            "key": "skill_log",
+            "label": "使った記録",
+            "type": "select",
+            "optional": true,
+            "default": "",
+            "options": [
+              {
+                "value": "",
+                "label": "変換の出力の末尾に書く（既定）"
+              },
+              {
+                "value": "off",
+                "label": "出力に書かない（実行の記録には残る）"
+              }
+            ]
+          }
+        ],
+        "noTag": true
+      },
+      "menu": {
+        "section": "ai",
+        "label": "スキル（AI に道具を持たせる）...",
+        "hint": "AI カードへつなぐと、その AI が TexoS のカードを見たり、付箋やカードを作ったりできるようになります。どこまで許すかと、使い方のメモをこのカードに書きます。"
+      }
+    },
+    {
       "name": "construct",
       "title": "コンストラクタ",
       "group": "ai",

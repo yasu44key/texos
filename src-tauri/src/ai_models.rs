@@ -313,7 +313,7 @@ pub(crate) fn plan_think(
 /// 実際に送ったパラメータ。
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SentParams {
-    /// tools を付けたか（AIカードにツール使用の機能はまだ無いので常に false）。
+    /// tools を付けたか（スキルカードがつながっていて、モデルが道具に対応しているとき）。
     pub tools: bool,
     /// Ollama の think に送った値（None＝送っていない）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -356,6 +356,9 @@ pub struct AiRunRecord {
     pub notes: Vec<String>,
     /// 応答に思考（thinking / reasoning / <think>）が含まれていたか。
     pub thinking_returned: bool,
+    /// V2.4 使った道具（スキルカード）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<crate::skill::ToolLog>,
 }
 
 impl AiRunRecord {
@@ -409,6 +412,9 @@ impl AiRunRecord {
             "応答の思考".into(),
             if self.thinking_returned { "含まれていた（保存はしない）" } else { "なし" }.into(),
         ));
+        for t in &self.tool_calls {
+            v.push(("使った道具".into(), t.line()));
+        }
         for n in &self.notes {
             v.push(("注記".into(), n.clone()));
         }

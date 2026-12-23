@@ -681,6 +681,7 @@ mod project;
 mod runtime;
 mod shapes;
 mod shape_media;
+mod skill;
 mod pdf_render;
 mod util;
 // v1.7 P1: Web の実身化（web_fetch。安全最小セットの共通関数を web_* 系で共用）。
@@ -886,6 +887,8 @@ pub fn run() {
             list_jobs,
             cancel_all,
             ai_chat_send,
+            skill::ai_tool_answer,
+            skill::ai_tool_pending,
             ai_chat_history,
             ai_chat_export,
             ai_context_labels,

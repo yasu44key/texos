@@ -1648,6 +1648,11 @@ pub(crate) fn create_relation(
 ) -> Result<Option<i64>, String> {
     let guard = state.current.lock().unwrap();
     let p = guard.as_ref().ok_or("プロジェクトが開かれていません")?;
+    // V2.4 スキルカードと AI カードは、どちらから引いてもスキル → AI の向きにそろえる
+    // （逆向きには意味が無い。AI カードから空きへ引いてスキルカードを生やすときもここを通る）。
+    if crate::skill::is_skill_link(p, &to_id, &from_id) {
+        return create_relation_in(p, to_id, from_id, kind);
+    }
     create_relation_in(p, from_id, to_id, kind)
 }
 
@@ -1728,6 +1733,10 @@ pub(crate) fn create_relation_in(
         .map_err(|e| e.to_string())?;
     // 重複でスキップされたときに「最後に挿入された無関係な行のid」を返さない。
     let new_id = (inserted > 0).then(|| p.conn.last_insert_rowid());
+    // V2.4 スキルカード → AI カードには、役割 skill を自動で付ける。
+    if let Some(id) = new_id.filter(|_| kind == "flow" && crate::skill::is_skill_link(p, &from_id, &to_id)) {
+        set_relation_attrs_in(p, id, None, None, None, Some("skill".into()))?;
+    }
     // v1.10: 音声カード → ファイルカードの矢印は「書き出し」（発話の受け皿を決める線）。
     if let Some(rid) = new_id {
         if kind == "req" {

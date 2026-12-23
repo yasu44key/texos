@@ -21,6 +21,8 @@ function edgeLabel(attrs?: string | null): string | null {
     else if (a.role === "previous") parts.push("前周");
     // v1.8 ③問い合わせ: 答えの箱（付箋 → 問い合わせカード）。
     else if (a.role === "answer") parts.push("答え");
+    // V2.4 スキルカード → AI カード: 道具を持たせる線（入力に数えない）。
+    else if (a.role === "skill") parts.push("スキル");
     // v1.10 音声カード → 受け皿ファイル: 発話の中身の書き出し先。
     else if (a.role === "inbox") parts.push("書き出し");
     if (a.when === "success") parts.push("成功時");

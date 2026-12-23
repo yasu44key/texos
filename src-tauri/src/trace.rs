@@ -765,6 +765,7 @@ mod tests {
                 sent: SentParams { think: Some(serde_json::json!("low")), num_ctx: Some(8192), ..Default::default() },
                 notes: vec![],
                 thinking_returned: true,
+                tool_calls: vec![],
             },
         );
         t.end("a", &EvalOut::failed(vec!["AI APIエラー (400)".into()], None, vec![]), 0);

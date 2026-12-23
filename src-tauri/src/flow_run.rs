@@ -220,7 +220,15 @@ pub(crate) fn execute_node(
             // v1.8.9 実行条件（digest・能力・実際に送ったパラメータ）を成否に関わらず記録。
             let mut rec = None;
             // v1.11 cancel を渡す＝受信中に中断されれば接続を閉じて即 Err（応答完走を待たない）。
-            let res = flow::run_ai_rec(spec, inputs[0].0, cancel, &mut rec);
+            // V2.4 スキルカードがつながっていれば spec.toolset に道具が入っている。フローの中には
+            // 確認する人がいないので、確認の要る道具は渡していない（渡っていても断る）。
+            let mut exec = |t: &crate::skill::Tool, a: &serde_json::Value| {
+                if t.confirm {
+                    return Err("この道具は人の確認が要るため、フローの中では使えません".into());
+                }
+                crate::mcp_bridge::call_tool(root, &t.name, a)
+            };
+            let res = flow::run_ai_tools(spec, inputs[0].0, cancel, &mut rec, &mut exec);
             if let Some(r) = rec {
                 job.trace.ai(card, r);
             }
@@ -1140,6 +1148,15 @@ pub(crate) fn eval_filter(
         return finish_eval(p, job, fid, visited, memo, 0, out);
     }
 
+    // V2.4 スキルカード（builtin:"skill"）: AI カードに道具を持たせる設定で、自分では何も作らない。
+    if spec.builtin.as_deref() == Some("skill") {
+        report.skipped.push(format!(
+            "{}（スキルカードは実行するものではありません。AI カードへ矢印でつなぐと、その AI が道具を使えます）",
+            node_label(p, fid)
+        ));
+        return finish_eval(p, job, fid, visited, memo, 0, EvalOut::data(vec![], None));
+    }
+
     // V1.13 エージェントカード（builtin:"agent"）: 話しかけるのはカードの下の欄（agent.rs）。
     // フローの中では動かない（上流を引かない・何も作らない）。
     if spec.builtin.as_deref() == Some("agent") {
@@ -1315,6 +1332,22 @@ pub(crate) fn eval_filter(
             }
         }
         None => spec,
+    };
+
+    // V2.4 スキルカード: つながっている分の道具を spec に入れる（役割と同じく spec の差し替えだけ）。
+    let skills = crate::skill::connected(p, fid);
+    let spec = if skills.is_empty() {
+        spec
+    } else if spec.node_kind() == flow::NodeKind::Ai {
+        let set = crate::skill::build(&skills).unattended();
+        let names: Vec<&str> = set.tools.iter().map(|t| t.name.as_str()).collect();
+        job.trace.note(fid, "渡した道具", &names.join("・"));
+        let mut s = spec.clone();
+        s.toolset = Some(std::sync::Arc::new(set));
+        s
+    } else {
+        report.skipped.push("スキルカードの矢印は AI カードにだけ効きます".into());
+        spec
     };
 
     // v1.8 ③問い合わせカード（builtin:"ask"）: 途中で人に聞く。答えが無ければ no-data で
@@ -1670,6 +1703,11 @@ fn collect_input_edges(
         if attrs.role.as_deref() == Some("previous") {
             let payloads = ctx.prev.get(vid).cloned().unwrap_or_default();
             edges.push(EdgeOut { payloads, nodata: false, failure: false });
+            continue;
+        }
+        // V2.4 スキルカード: 材料ではなく道具を運ぶ線。評価せず、入力にも数えない
+        // （道具は eval_filter が skill::connected で集める）。
+        if kind.as_deref() == Some("filter") && crate::skill::is_skill_card(p, vid) {
             continue;
         }
         // 上流の評価結果（EvalOut）を得る: フィルタ＝再帰評価（メモ化）／データカード＝窓の今

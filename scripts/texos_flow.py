@@ -472,9 +472,9 @@ class Project:
         for c in (src, dst):
             if c not in self._cards:
                 raise BuildError(f"未知のカードid: {c}")
-        if role is not None and role not in ("system", "previous", "answer"):
+        if role is not None and role not in ("system", "previous", "answer", "skill"):
             raise BuildError(
-                f'role は "system" / "previous" / "answer" のみ対応しています（指定: {role}）'
+                f'role は "system" / "previous" / "answer" / "skill" のみ対応しています（指定: {role}）'
             )
         self._edges.append((src, dst, role))
 
@@ -516,14 +516,14 @@ class Project:
     def _inputs_of(self) -> dict[str, list[str]]:
         """入力に数える矢印。
 
-        role="system"（AIの役割）と role="answer"（問い合わせの答え箱）は「設定」で
+        role="system"（AIの役割）・role="answer"（問い合わせの答え箱）・role="skill"（スキルカード）は「設定」で
         あって入力ではない（数に入れない）。
         role="previous"（反復の戻り）は**材料なので入力に数える** — 数えないと
         「AIカードに前周と資料の2本が入る＝ファンアウト」を見逃す。
         """
         d: dict[str, list[str]] = {}
         for f, t, role in self._edges:
-            if role not in ("system", "answer"):
+            if role not in ("system", "answer", "skill"):
                 d.setdefault(t, []).append(f)
         return d
 

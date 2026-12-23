@@ -227,6 +227,15 @@ const FILTER_TYPE_STYLES = {
     badge: "エージェント",
     run: "",
   },
+  // V2.4 スキルカード: AI カードに道具を持たせる設定。実行するものではないので ▶ は無い。
+  skill: {
+    bg: "var(--card-bg-filter, #14281e)",
+    border: "#3a7a5a",
+    text: "var(--card-filter-text, #7fd8b0)",
+    icon: "puzzle",
+    badge: "スキル",
+    run: "",
+  },
   // シェルカード統合（2026-07-06）: cmd/PowerShell カード。従来は「⚙ フィルタ」表示で
   // 見分けがつかなかった。配色はコマンド系を流用（テーマ変数の追加を避ける）。
   shell: {
@@ -305,6 +314,7 @@ function filterTypeOf(ref: string | null | undefined): keyof typeof FILTER_TYPE_
     if (typeof s.shell === "string") return "shell";
     if (s.builtin === "construct") return "construct";
     if (s.builtin === "agent") return "agent";
+    if (s.builtin === "skill") return "skill";
     if (!s.builtin && (s.type === "command" || s.type === "generator")) return s.type;
   } catch {
     // 壊れたJSONはフィルタ扱いで表示だけ続行（編集ダイアログ側で直せる）
@@ -777,7 +787,7 @@ function ObjectCardImpl({
                 draggable={false}
               />
             ) : (
-              <Icon name={isAiChat || aiModeOf(filterRef) || isAgent || ftype === "construct" ? "agent" : isT2i ? "image" : isT23dOf(filterRef) ? "cube" : iconFor(mimeType, ext)} size={28} strokeWidth={1.5} style={{ display: "block", opacity: 0.9 }} />
+              <Icon name={isAiChat || aiModeOf(filterRef) || isAgent || ftype === "construct" ? "agent" : ftype === "skill" ? "puzzle" : isT2i ? "image" : isT23dOf(filterRef) ? "cube" : iconFor(mimeType, ext)} size={28} strokeWidth={1.5} style={{ display: "block", opacity: 0.9 }} />
             )}
             <span
               onDoubleClick={onTitleDblClick}

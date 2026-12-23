@@ -499,6 +499,74 @@ fn process(b: &Bridge, req: &Value) -> Value {
     }
 }
 
+// --- TexoS の中から道具を呼ぶ（V2.4 段階1・スキルカード）------------------------------------------
+
+/// AI カードが使う道具を1つ動かす。外の MCP と同じ `dispatch` を通る（同じ検査・UNDO・編集権）。
+/// 外からの受付（MCP 接続）が無効でも使える。対象は必ず `root`（その AI カードのプロジェクト）で、
+/// 別のプロジェクトが開かれていれば project_mismatch で断る。
+pub(crate) fn call_tool(root: &Path, name: &str, args: &Value) -> Result<String, String> {
+    call_tool_value(root, name, args).map(|v| v.to_string())
+}
+
+fn call_tool_value(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
+    let b = bridge().ok_or("TexoS の道具の準備ができていません")?;
+    let params = inside_params(root, name, args)?;
+    let deny = |m: &str| Err(format!("not_allowed: {m}"));
+    // AI が自分や他の AI に道具を持たせる（権限を広げる）のは、人だけができる。
+    if params.get("role").and_then(Value::as_str) == Some("skill") {
+        return deny("スキルの矢印は人だけが引けます");
+    }
+    if name == "connect" {
+        let from = params.get("from_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let project = root.to_string_lossy();
+        if with_project(b, Some(&*project), |p| Ok(crate::skill::is_skill_card(p, &from))).unwrap_or(false) {
+            return deny("スキルカードの矢印は人だけが引けます");
+        }
+    }
+    dispatch(b, name, &params).map_err(|e| {
+        let d = e.details.map(|d| format!(" {d}")).unwrap_or_default();
+        format!("{}: {}{d}", e.code, e.message)
+    })
+}
+
+/// 中から呼ぶときの引数: AI が書いた project・request_id は捨て、project は TexoS が付ける。
+fn inside_params(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
+    let t = crate::catalog::texos_tools()
+        .iter()
+        .find(|t| t["name"] == name)
+        .ok_or_else(|| format!("知らない道具です: {name}"))?;
+    let mut m = args.as_object().cloned().unwrap_or_default();
+    m.remove("project");
+    m.remove("request_id");
+    if t["inputSchema"]["properties"].get("project").is_some() {
+        m.insert("project".into(), json!(root.to_string_lossy()));
+    }
+    Ok(Value::Object(m))
+}
+
+/// 確認画面に出す、引数の card_id のカードの名前。
+pub(crate) fn target_label(root: &Path, args: &Value) -> Option<String> {
+    let id = json!({ "card_id": args.get("card_id")? });
+    call_tool_value(root, "get_card", &id).ok()?["label"].as_str().map(String::from)
+}
+
+/// run_card を動かして、終わるまで待つ（対話の AI カード用）。会話が中断されたら実行も止める。
+pub(crate) fn run_card_and_wait(root: &Path, args: &Value, cancel: &AtomicBool) -> Result<String, String> {
+    let started = call_tool_value(root, "run_card", args)?;
+    let id = json!({ "job_id": started["job_id"], "include_nodes": false });
+    loop {
+        let v = call_tool_value(root, "get_job", &id)?;
+        if !matches!(v["status"].as_str(), Some("running") | Some("cancelling")) {
+            return Ok(v.to_string());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            let _ = call_tool_value(root, "cancel_job", &id);
+            return Err("中断されました".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -1472,8 +1540,8 @@ fn move_card(b: &Bridge, params: &Value) -> R {
 
 fn check_role(role: Option<&str>) -> Result<(), McpErr> {
     match role {
-        None | Some("") | Some("system") | Some("previous") | Some("answer") => Ok(()),
-        Some(r) => Err(McpErr::new("invalid_params", &format!("role は system / previous / answer のいずれか（外すなら空文字）です: {r}"))),
+        None | Some("") | Some("system") | Some("previous") | Some("answer") | Some("skill") => Ok(()),
+        Some(r) => Err(McpErr::new("invalid_params", &format!("role は system / previous / answer / skill のいずれか（外すなら空文字）です: {r}"))),
     }
 }
 
@@ -1508,6 +1576,9 @@ fn connect(b: &Bridge, params: &Value) -> R {
         match role.as_deref() {
             Some("system") if tty != "ai" && tty != "ai_chat" => {
                 return Err(McpErr::new("invalid_params", "role=system は AI カードへの矢印にだけ付けられます"));
+            }
+            Some("skill") if !crate::skill::is_skill_link(p, &from, &to) => {
+                return Err(McpErr::new("invalid_params", "role=skill はスキルカードから AI カードへの矢印にだけ付けられます"));
             }
             Some("answer") if (tty != "builtin:ask" || fc.kind != "note") => {
                 return Err(McpErr::new("invalid_params", "role=answer は付箋から問い合わせカード（ask）への矢印にだけ付けられます"));
@@ -1892,6 +1963,17 @@ fn list_jobs_m(b: &Bridge) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// V2.4 段階1: 中から呼ぶとき、AI が書いた project は使わず、必ずその AI カードのプロジェクトにする。
+    #[test]
+    fn inside_call_fixes_the_project() {
+        let root = Path::new("C:/a");
+        let v = inside_params(root, "create_note", &json!({ "project": "C:/other", "request_id": "x", "text": "t" })).unwrap();
+        assert_eq!(v, json!({ "project": "C:/a", "text": "t" }));
+        // project を取らない道具には付けない。
+        assert_eq!(inside_params(root, "get_job", &json!({ "job_id": 1 })).unwrap(), json!({ "job_id": 1 }));
+        assert!(inside_params(root, "ping", &json!({})).is_err());
+    }
 
     /// V2.4 段階0d: create_card の説明（src/catalog/texos_tools.json）に、ここで受け付ける設定キーが全部書いてあるか。
     /// キーの許可はこのファイル、AI 向けの説明は台帳、の2か所にあるので食い違いをここで見る。

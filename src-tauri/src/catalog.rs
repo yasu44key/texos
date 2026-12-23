@@ -156,8 +156,12 @@ pub(crate) fn texos_tools() -> &'static [serde_json::Value] {
     tools_catalog()["tools"].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
 
+/// TexoS の中の AI（スキルカードをつないだ AI カード）へ渡す前提の文。
+pub(crate) fn inside_instructions() -> &'static str {
+    tools_catalog()["inside_instructions"].as_str().unwrap_or("")
+}
+
 /// 道具の作用: read（読むだけ）/ write（プロジェクトを変える）/ run（実行する）。知らない道具は None。
-#[allow(dead_code)] // 段階1（スキルカード）で使う。
 pub(crate) fn tool_effect(name: &str) -> Option<&'static str> {
     texos_tools().iter().find(|t| t["name"] == name).and_then(|t| t["_texos"]["effect"].as_str())
 }
@@ -263,7 +267,7 @@ mod tests {
         let agg: HashSet<_> = all().iter().filter(|b| b.aggregate).map(|b| b.name.as_str()).collect();
         assert_eq!(agg, HashSet::from(["text_concat", "text_diff", "text_paste"]));
         let none: HashSet<_> = all().iter().filter(|b| b.no_output).map(|b| b.name.as_str()).collect();
-        assert_eq!(none, HashSet::from(["speak", "import_new", "voice_send"]));
+        assert_eq!(none, HashSet::from(["speak", "import_new", "voice_send", "skill"]));
         // mcp_bridge.rs の BUILTINS にあった並び（MCP の案内に出る順）。
         let mut mcp = mcp_creatable_names();
         mcp.sort();

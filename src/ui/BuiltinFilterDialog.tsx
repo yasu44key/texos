@@ -11,7 +11,8 @@ import { CATALOG, OP_CARDS } from "../catalog";
 
 // v1.8.3: "dir" = フォルダ欄（テキスト＋「参照」ボタン）。プロジェクト内を選んだら
 // **相対パスとして保存**する（絶対パスを DB に焼き込まない＝プロジェクトの可搬性）。
-type FieldType = "text" | "number" | "select" | "dir";
+// V2.4: "textarea" = 複数行の文章（スキルカードの使い方など）。
+type FieldType = "text" | "number" | "select" | "dir" | "textarea";
 
 interface FieldSchema {
   key: string;
@@ -262,7 +263,7 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
         <div style={{ fontSize: 12, marginBottom: 16, color: "var(--panel-muted, #8a93a8)" }}>
           {schema.title}
           {schema.note && (
-            <div style={{ marginTop: 6, lineHeight: 1.6 }}>{schema.note}</div>
+            <div style={{ marginTop: 6, lineHeight: 1.6, whiteSpace: "pre-line" }}>{schema.note}</div>
           )}
         </div>
 
@@ -327,6 +328,13 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
                       </option>
                     ))}
                   </select>
+                ) : f.type === "textarea" ? (
+                  <textarea
+                    style={{ ...inputStyle(), minHeight: 84, resize: "vertical", lineHeight: 1.5, fontFamily: "inherit" }}
+                    value={vals[f.key] ?? ""}
+                    onChange={(e) => setVal(f.key, e.target.value)}
+                    placeholder={f.placeholder}
+                  />
                 ) : f.type === "dir" ? (
                   // v1.8.3: フォルダ欄＝手打ちの苦痛をなくす「参照」付き。
                   <div style={{ display: "flex", gap: 6 }}>

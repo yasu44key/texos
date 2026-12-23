@@ -1374,6 +1374,7 @@ function App() {
       const when = attrs.when ?? "always";
       const carry = attrs.carry ?? "";
       const role = attrs.role ?? "";
+      const isSkillSource = !!objectsRef.current.find((o) => o.id === r.from_id)?.filter_ref?.includes('"builtin":"skill"');
       const setAttrs = (patch: { when?: string; carry?: string; role?: string }) => {
         void invoke("set_relation_attrs", { id: r.id, ...patch })
           .then(async () => setRelations(await invoke<RelationInfo[]>("list_relations")))
@@ -1448,6 +1449,18 @@ function App() {
               "「>」で始まる行は質問の控えとして扱い、答えには含めません。",
             onClick: () => setAttrs({ role: "answer" }),
           },
+          // V2.4: スキルカードから引いた矢印にだけ出す（つないだときに自動で付く。外したあとに戻す用）。
+          ...(isSkillSource
+            ? [
+                {
+                  label: check(role === "skill", "役割＝スキル（道具を持たせる）"),
+                  hint:
+                    "スキルカードの道具を AI カードに持たせます。入力には数えません。\n" +
+                    "つないだときに自動で付きます。",
+                  onClick: () => setAttrs({ role: "skill" }),
+                },
+              ]
+            : []),
         ],
       });
     },
@@ -1518,6 +1531,17 @@ function App() {
           // v1.5.5: 停止状態で生成（構成中の誤発火防止・実機FB）。配線後に「▶ 稼働開始」。
           // paused はフォーム外キーなのでダイアログの base として温存される。
           spec: '{"paused":true}',
+          create: { x: canvasX, y: canvasY, linkFrom },
+        });
+        return;
+      }
+      if (builtin === "skill") {
+        // V2.4 スキルカード: 何を許すかを決めてから作る（設定画面は台帳の dialog）。
+        setBuiltinDlg({
+          id: null,
+          builtin,
+          label: "スキル",
+          spec: undefined,
           create: { x: canvasX, y: canvasY, linkFrom },
         });
         return;

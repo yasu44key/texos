@@ -311,7 +311,11 @@ fn inspect(g: &Graph, project_root: &Path, app_data: &Path, filters_dir: &Path) 
     // 入力本数（to ごと）。
     let mut in_count: HashMap<&str, usize> = HashMap::new();
     for e in &g.edges {
-        *in_count.entry(e.to.as_str()).or_insert(0) += 1;
+        // V2.4 スキルカードの矢印は道具を持たせる線で、入力に数えない。
+        let skill = g.nodes.get(&e.from).and_then(|n| n.spec()).is_some_and(|s| s.builtin.as_deref() == Some("skill"));
+        if !skill {
+            *in_count.entry(e.to.as_str()).or_insert(0) += 1;
+        }
     }
 
     // 1) データ循環（エラー）: flow 矢印の閉路。3色 DFS。
@@ -371,6 +375,8 @@ fn inspect(g: &Graph, project_root: &Path, app_data: &Path, filters_dir: &Path) 
                 // v1.8 ③問い合わせカード: 材料は人の答え（役割ポート＝入力に数えない矢印で
                 // 入ってくる）なので、通常入力が0本でも成立する。
                 flow::NodeKind::Builtin if spec.builtin.as_deref() == Some("ask") => false,
+                // V2.4 スキルカードは設定だけのカード（材料を受けない）。
+                flow::NodeKind::Builtin if spec.builtin.as_deref() == Some("skill") => false,
                 flow::NodeKind::External => {
                     !spec.is_shell() && spec.cmd.as_deref().map(|c| c.contains("{in")).unwrap_or(false)
                 }

@@ -152,7 +152,7 @@ claude mcp add texos --scope user -e PYTHONUTF8=1 -- python C:\Users\yoshi\dev\t
 
 - `connect {project, from_id, to_id, role?, when?, carry?, request_id?}` → `relation_id, kind, already_existed`。
   kind は UI と同じ規則で自動（処理カードが絡めば `flow`、トリガ等なら `req`、それ以外 `link`）。UNDO 可。
-  `role:"system"` は AI カード宛、`"answer"` は付箋→問い合わせカード、`"previous"` は反復カード発だけ
+  `role:"system"` は AI カード宛、`"answer"` は付箋→問い合わせカード、`"skill"` はスキルカード → AI カード（自動で付く）、`"previous"` は反復カード発だけ
   （違えば `invalid_params`）。
 - `update_relation {project, relation_id, role?, when?, carry?, port?}` — 空文字で外す。UNDO 対象外。
 - `disconnect {project, relation_id}` — ソフト削除。UNDO 可（復活）。

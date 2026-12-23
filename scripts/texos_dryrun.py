@@ -198,7 +198,7 @@ class DryRun:
         """通常入力（role 付きは入力に数えない）。接続順のまま、型が合わないものは飛ばす。"""
         got: list[Payload] = []
         for f, t, r in self.edges:
-            if t != cid or r in ("system", "answer", "previous"):
+            if t != cid or r in ("system", "answer", "previous", "skill"):
                 continue
             for pl in self.eval(f):
                 if mime_matches(accept, pl.mime):
