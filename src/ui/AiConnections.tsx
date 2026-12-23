@@ -15,6 +15,7 @@ export interface Conn {
   last_model: string;
   outside: boolean;
   allowed: boolean;
+  send_tool_results: boolean;
   auth: boolean;
   has_key: boolean;
 }
@@ -81,13 +82,16 @@ interface Props {
   endpoint: string;
   /** 数が変わったら一覧を読み直す（モデル一覧が取れた＝記録が増えたかもしれないとき）。 */
   tick: number;
+  /** 音声カードは外の AI サービスに対応していないので、最初からある候補を出さない。 */
+  voice?: boolean;
   onPick: (c: Conn) => void;
   /** 一覧を直した（許しやキーが消えたかもしれない）。 */
   onEdited: () => void;
 }
 
-export function AiConnections({ provider, endpoint, tick, onPick, onEdited }: Props) {
-  const [list, setList] = useState<Conn[]>([]);
+export function AiConnections({ provider, endpoint, tick, voice, onPick, onEdited }: Props) {
+  const [all, setList] = useState<Conn[]>([]);
+  const list = voice ? all.filter((c) => !(c.builtin && c.outside)) : all;
   const [found, setFound] = useState<Found[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -232,7 +236,7 @@ export function AiConnections({ provider, endpoint, tick, onPick, onEdited }: Pr
                     {c.last_ok && `・最後に使えたのは ${when(c.last_ok)}`}
                     {c.last_model && `・${c.last_model}`}
                     {c.has_key ? "・キーあり" : c.auth ? "・キーが要ります" : ""}
-                    {c.outside && (c.allowed ? "・許可済み" : "・未許可")}
+                    {c.outside && (c.allowed ? (c.send_tool_results ? "・許可済み（道具の結果も）" : "・許可済み") : "・未許可")}
                   </div>
                 </div>
                 {asking === idOf(c) ? (

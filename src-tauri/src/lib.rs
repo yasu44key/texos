@@ -909,6 +909,7 @@ pub fn run() {
             ai_access::ai_access,
             ai_access::ai_access_allow,
             ai_access::ai_access_key,
+            ai_access::ai_access_tools,
             ai_conns::ai_conn_list,
             ai_conns::ai_conn_save,
             ai_conns::ai_conn_delete,

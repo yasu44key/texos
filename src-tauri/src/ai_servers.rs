@@ -25,11 +25,20 @@ pub(crate) struct Server {
 }
 
 #[derive(Debug, Deserialize)]
-struct Preset {
+pub(crate) struct Preset {
     name: String,
     label: String,
     provider: String,
     endpoint: String,
+    /// キーが必ず要る。
+    #[serde(default)]
+    pub auth: bool,
+    /// モデル一覧の URL に足す部分（1回で全部もらうため）。
+    #[serde(default)]
+    pub list_query: String,
+    /// 一緒に送る見出し。
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +84,11 @@ fn tidy(wire: &str, url: &str) -> String {
         e = r.trim_end_matches('/');
     }
     e.to_string()
+}
+
+/// この URL（ai_access::id_of で整えたもの）が台帳のプリセットなら、それ。
+pub(crate) fn preset_at(id: &str) -> Option<&'static Preset> {
+    catalog().presets.iter().find(|p| p.endpoint == id)
 }
 
 /// 接続先の一覧に最初から出す候補（名前・種類・URL）。汎用の openai は URL を人が決めるので出さない。
@@ -133,6 +147,10 @@ mod tests {
         let v: Value = serde_json::from_str(JSON).unwrap();
         for p in v["presets"].as_array().unwrap() {
             assert!(known(p["provider"].as_str().unwrap()));
+            // 整えた形で書いてあること（違うと preset_at で見つからない）。
+            let e = p["endpoint"].as_str().unwrap();
+            assert_eq!(crate::ai_access::id_of(&endpoint_or_default("openai", Some(e))).unwrap().0, e);
+            assert_eq!(preset_at(e).unwrap().auth, e.starts_with("https://"));
         }
         for (card, n) in v["new_cards"].as_object().unwrap() {
             let n = n.as_str().unwrap();

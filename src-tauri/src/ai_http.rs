@@ -97,6 +97,10 @@ impl Http {
             _ => &self.client,
         };
         let mut r = req(client, format!("{base}{path}"));
+        let preset = ai_access::id_of(conn).ok().and_then(|(id, _)| crate::ai_servers::preset_at(&id));
+        for (k, v) in preset.iter().flat_map(|p| &p.headers) {
+            r = r.header(k, v);
+        }
         if let Some(k) = &key {
             r = r.header(reqwest::header::AUTHORIZATION, k.header().map_err(SendErr::Refused)?);
         }

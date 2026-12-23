@@ -129,6 +129,7 @@ pub(crate) struct ConnView {
     last_model: String,
     outside: bool,
     allowed: bool,
+    send_tool_results: bool,
     auth: bool,
     has_key: bool,
 }
@@ -147,6 +148,7 @@ fn list_in(all: &Marks) -> Vec<ConnView> {
             last_model: s.last_model,
             outside: a.outside,
             allowed: a.allowed,
+            send_tool_results: a.send_tool_results,
             auth: a.auth,
             has_key: a.has_key,
         }
@@ -279,7 +281,7 @@ mod tests {
         let d = tmp();
         let u = "http://10.0.0.9:8080/v1";
         let id = |s: &str| norm("openai", s).unwrap();
-        assert_eq!(names(&d), ["Ollama", "LM Studio", "Strata"]);
+        assert_eq!(names(&d), ["Ollama", "LM Studio", "Strata", "Claude", "Gemini", "OpenAI", "OpenRouter"]);
         worked_in(&d, "openai", &id(u), None, at("2026-12-23T00:00:00Z")).unwrap();
         worked_in(&d, "openai", &id("HTTP://10.0.0.9:8080/v1/chat/completions"), Some("m1"), at("2026-12-23T00:00:05Z")).unwrap();
         let s = ai_access::read(&d).unwrap().saved;
@@ -293,7 +295,7 @@ mod tests {
         // 同じ URL でも種類が違えば別。候補と同じものは候補の行にまとまる。
         worked_in(&d, "lmstudio", &id(u), None, at("2026-12-23T02:00:00Z")).unwrap();
         worked_in(&d, "ollama", &norm("ollama", "").unwrap(), Some("g"), at("2026-12-23T02:00:00Z")).unwrap();
-        assert_eq!(names(&d), ["Ollama", "LM Studio", "Strata", "10.0.0.9:8080", "10.0.0.9:8080"]);
+        assert_eq!(names(&d), ["Ollama", "LM Studio", "Strata", "Claude", "Gemini", "OpenAI", "OpenRouter", "10.0.0.9:8080", "10.0.0.9:8080"]);
         assert_eq!(list_in(&ai_access::read(&d).unwrap())[0].last_model, "g");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -314,7 +316,7 @@ mod tests {
         let fact = |e: &str| { let f = ai_access::facts(&ai_access::read(&d).unwrap(), e); (f.allowed, f.has_key) };
         // 名前だけなら、許しもキーもそのまま。
         save_in(&d, Some(("openai", a)), "openai", a, "名").unwrap();
-        assert_eq!((names(&d)[3].as_str(), fact(a)), ("名", (true, true)));
+        assert_eq!((names(&d)[7].as_str(), fact(a)), ("名", (true, true)));
         // 同じ URL を別の種類でも使っている間は残す。
         save_in(&d, None, "lmstudio", a, "").unwrap();
         remove_in(&d, "lmstudio", a).unwrap();
@@ -329,7 +331,7 @@ mod tests {
         save_in(&d, Some(("openai", a)), "openai", "https://d.example/v1", "a.example").unwrap();
         assert!(names(&d).contains(&"d.example".to_string()), "{:?}", names(&d));
         remove_in(&d, "openai", c).unwrap();
-        assert_eq!(names(&d).len(), 4);
+        assert_eq!(names(&d).len(), 8);
         assert!(norm("openai", "http://me:pw@h/v1").is_err() && norm("claude", "http://h").is_err());
         let _ = std::fs::remove_dir_all(&d);
     }

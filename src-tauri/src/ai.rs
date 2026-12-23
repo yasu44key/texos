@@ -663,7 +663,14 @@ fn ai_chat_send_inner(
     let skills = crate::skill::connected(&jp, &id);
     let mut spec = spec.clone();
     if !skills.is_empty() {
-        spec.toolset = Some(std::sync::Arc::new(crate::skill::build(&skills, &job.cancel)?));
+        let set = match crate::ai_access::tools_blocked(&flow::effective_ai_endpoint(&spec)) {
+            Some(why) => {
+                let _ = app.emit("ai-chat-note", serde_json::json!({ "id": id, "text": why }));
+                crate::skill::ToolSet::withheld(why)
+            }
+            None => crate::skill::build(&skills, &job.cancel)?,
+        };
+        spec.toolset = Some(std::sync::Arc::new(set));
     }
     let spec = &spec;
 

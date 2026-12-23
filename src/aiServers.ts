@@ -21,7 +21,8 @@ interface Preset {
   name: string;
   provider: Server;
   endpoint: string;
-  default_model: string;
+  default_model?: string;
+  setup?: AiServer["setup"];
 }
 
 const CAT = raw as unknown as { servers: AiServer[]; presets: Preset[]; new_cards: Record<string, string> };
@@ -30,6 +31,12 @@ export const AI_SERVERS = CAT.servers;
 /** 知らない名前・未指定は先頭（Ollama）として扱う（Rust の ai_servers::server と同じ規則）。 */
 export function aiServer(name: unknown): AiServer {
   return AI_SERVERS.find((s) => s.name === name) ?? AI_SERVERS[0];
+}
+
+/** この URL が台帳のプリセット（Strata・Claude など）なら、それ。 */
+export function presetAt(endpoint: string): Preset | undefined {
+  const e = endpoint.trim().replace(/\/+$/, "").toLowerCase();
+  return CAT.presets.find((p) => p.endpoint === e);
 }
 
 /** サーバーの説明（ツールチップ）。 */
@@ -45,7 +52,7 @@ export const DEFAULT_MODEL = AI_SERVERS[0].default_model ?? "";
 export function newCardAi(card: "ai" | "construct" | "agent"): { provider: Server; model: string; endpoint?: string } {
   const name = CAT.new_cards[card];
   const p = CAT.presets.find((x) => x.name === name);
-  if (p) return { provider: p.provider, model: p.default_model, endpoint: p.endpoint };
+  if (p) return { provider: p.provider, model: p.default_model ?? "", endpoint: p.endpoint };
   const s = aiServer(name);
   return { provider: s.name, model: s.default_model ?? "" };
 }

@@ -72,6 +72,9 @@ pub(crate) struct Mark {
     /// キーが要る（入っていなければ、送る前に止める）。
     #[serde(default)]
     auth: bool,
+    /// 道具の結果（カードの中身・ほかのアプリの情報）も、外のサーバーへ送ってよい。
+    #[serde(default)]
+    send_tool_results: bool,
     /// あとの版が足した項目を消さない。
     #[serde(flatten)]
     rest: serde_json::Map<String, serde_json::Value>,
@@ -118,7 +121,10 @@ pub(crate) fn read(dir: &Path) -> Result<Marks, String> {
 }
 
 fn find(all: &Marks, id: &str) -> Mark {
-    all.connections.iter().find(|m| m.endpoint == id).cloned().unwrap_or_default()
+    let mut m = all.connections.iter().find(|m| m.endpoint == id).cloned().unwrap_or_default();
+    // キーが必ず要るサービスは、キーなしでは尋ねもしない（キーが無いと 404 を返すものがあり、理由が分からなくなる）。
+    m.auth |= crate::ai_servers::preset_at(id).is_some_and(|p| p.auth);
+    m
 }
 
 fn mark_in(dir: &Path, id: &str) -> Mark {
@@ -147,7 +153,7 @@ fn set_mark_in(dir: &Path, id: &str, f: impl FnOnce(&mut Mark)) -> Result<(), St
         });
         f(&mut all.connections[i]);
         let m = &all.connections[i];
-        if !m.allowed && !m.auth && m.rest.is_empty() {
+        if !m.allowed && !m.auth && !m.send_tool_results && m.rest.is_empty() {
             all.connections.remove(i);
         }
         Ok(())
@@ -186,6 +192,11 @@ fn inside(u: &reqwest::Url) -> bool {
         }
         None => false,
     }
+}
+
+/// PC・家の外の接続先か（読めない URL も外とみなす）。
+pub(crate) fn outside(conn: &str) -> bool {
+    !id_of(conn).is_ok_and(|(_, u)| inside(&u))
 }
 
 /// 送れない理由。
@@ -230,6 +241,24 @@ fn decide(u: &reqwest::Url, m: &Mark, key: Option<Key>) -> Result<Option<Key>, S
     }
 }
 
+/// この接続先の AI に道具を渡さない理由（渡してよければ None）。道具の結果も AI へ送られるので、
+/// 外のサーバーには、送ることの許しとは別に許しが要る。
+pub(crate) fn tools_blocked(conn: &str) -> Option<String> {
+    match id_of(conn) {
+        Ok((id, u)) => no_tools(&u, &mark(&id)),
+        Err(e) => Some(e),
+    }
+}
+
+fn no_tools(u: &reqwest::Url, m: &Mark) -> Option<String> {
+    (!inside(u) && !(m.allowed && m.send_tool_results)).then(|| {
+        format!(
+            "{} は PC の外の AI なので、道具を渡していません（道具の結果＝カードの中身やほかのアプリの情報も送られるため）。使うには、カードの設定の「API キー」の欄で「道具の結果も送る」を入れてください",
+            u.host_str().unwrap_or("")
+        )
+    })
+}
+
 /// キーが要ると分かっているのに、入っていない。
 pub(crate) fn lacks_key(conn: &str) -> bool {
     matches!(gate(conn), Err(Stop::Key(_)))
@@ -240,6 +269,7 @@ pub(crate) struct Facts {
     pub host_port: String,
     pub outside: bool,
     pub allowed: bool,
+    pub send_tool_results: bool,
     pub auth: bool,
     pub has_key: bool,
 }
@@ -251,6 +281,7 @@ pub(crate) fn facts(all: &Marks, id: &str) -> Facts {
         host_port: u.as_ref().and_then(|u| Some((u.host_str()?, u.port()))).map(|(h, p)| p.map_or(h.to_string(), |p| format!("{h}:{p}"))).unwrap_or_else(|| id.into()),
         outside: !u.as_ref().is_some_and(inside),
         allowed: m.allowed,
+        send_tool_results: m.send_tool_results,
         auth: m.auth,
         has_key: key_of(id).is_some(),
     }
@@ -325,7 +356,10 @@ pub(crate) struct AccessView {
     /// 外で、暗号化されない（キーは送らない）。
     plain: bool,
     allowed: bool,
+    send_tool_results: bool,
     auth: bool,
+    /// キーなしでは使えないと決まっている（台帳）。
+    must_key: bool,
     /// 入っているかどうかだけ。中身は返さない。
     has_key: bool,
 }
@@ -339,7 +373,9 @@ fn view(provider: &str, endpoint: &str) -> Result<AccessView, String> {
         outside,
         plain: outside && u.scheme() != "https",
         allowed: m.allowed,
+        send_tool_results: m.send_tool_results,
         auth: m.auth,
+        must_key: crate::ai_servers::preset_at(&id).is_some_and(|p| p.auth),
         has_key: key_of(&id).is_some(),
         endpoint: id,
     })
@@ -353,7 +389,22 @@ pub(crate) fn ai_access(provider: String, endpoint: String) -> Result<AccessView
 /// 人が画面で行き先を見て押したときだけ呼ぶ。
 #[tauri::command]
 pub(crate) fn ai_access_allow(provider: String, endpoint: String, allow: bool) -> Result<AccessView, String> {
-    set_mark(&view(&provider, &endpoint)?.endpoint, |m| m.allowed = allow)?;
+    set_mark(&view(&provider, &endpoint)?.endpoint, |m| {
+        m.allowed = allow;
+        // 取り消したら、道具の許しも消す（次に許したときに、黙って戻らないように）。
+        m.send_tool_results &= allow;
+    })?;
+    view(&provider, &endpoint)
+}
+
+/// 道具の結果も送ってよいか。人が画面で押したときだけ呼ぶ。
+#[tauri::command]
+pub(crate) fn ai_access_tools(provider: String, endpoint: String, allow: bool) -> Result<AccessView, String> {
+    let v = view(&provider, &endpoint)?;
+    if allow && !(v.outside && v.allowed) {
+        return Err("先に、この接続先へ送ることを許可してください".into());
+    }
+    set_mark(&v.endpoint, |m| m.send_tool_results = allow)?;
     view(&provider, &endpoint)
 }
 
@@ -414,6 +465,22 @@ mod tests {
         assert!(matches!(decide(&out, &ok, k()), Ok(Some(_))));
         assert!(matches!(decide(&plain, &ok, None), Ok(None)));
         assert!(matches!(decide(&plain, &ok, k()), Err(Stop::Other(_))));
+    }
+
+    #[test]
+    fn tools_need_their_own_permission_outside() {
+        let (home, out) = (url("http://192.168.0.2:1/v1"), url("https://h.example/v1"));
+        let m = |allowed, send_tool_results| Mark { allowed, send_tool_results, ..Mark::default() };
+        assert!(no_tools(&home, &m(false, false)).is_none());
+        assert!(no_tools(&out, &m(true, false)).unwrap().contains("h.example"));
+        assert!(no_tools(&out, &m(false, true)).is_some());
+        assert!(no_tools(&out, &m(true, true)).is_none());
+        assert!(tools_blocked("https://h.example/v1").is_some() && tools_blocked("http://127.0.0.1:1/v1").is_none());
+        // キーが必ず要るサービスは、印が無くてもキーを求める。
+        let c = find(&Marks::default(), "https://api.anthropic.com/v1");
+        assert!(c.auth && !find(&Marks::default(), "https://api.anthropic.com/v2").auth);
+        let c = Mark { allowed: true, ..c };
+        assert!(matches!(decide(&url("https://api.anthropic.com/v1"), &c, None), Err(Stop::Key(_))));
     }
 
     #[test]

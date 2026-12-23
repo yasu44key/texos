@@ -1,4 +1,4 @@
-import { AI_SERVERS, DEFAULT_MODEL, aiServer, serverTip, type Server } from "../aiServers";
+import { AI_SERVERS, DEFAULT_MODEL, aiServer, serverTip, type Server, presetAt } from "../aiServers";
 import { Icon, IconText } from "./icons";
 import { AiAccessField } from "./AiAccess";
 import { AiConnections, type Conn } from "./AiConnections";
@@ -143,7 +143,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
   // 一覧から選んだ接続先へ。モデルは、そこで最後に使えたもの。
   const pickConn = (c: Conn) => {
     if (c.provider !== provider) endpointMemo.current[provider] = { endpoint, model };
-    moveTo(c.provider, c.endpoint, c.last_model || (aiServer(c.provider).default_model ?? ""));
+    moveTo(c.provider, c.endpoint, c.last_model || (presetAt(c.endpoint)?.default_model ?? aiServer(c.provider).default_model ?? ""));
   };
   const moveTo = (p: Server, ep: string, m: string) => {
     setProvider(p);
@@ -465,6 +465,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
             provider={provider}
             endpoint={endpoint}
             tick={connTick}
+            voice={isVoice}
             onPick={pickConn}
             onEdited={() => setAccessTick((n) => n + 1)}
           />
@@ -521,7 +522,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
           />
         )}
 
-        {setupHint(provider)}
+        {setupHint(provider, endpoint)}
 
         {row(
           "モデル",
@@ -1030,8 +1031,8 @@ function thinkHint(provider: Server, think: string, info: ModelInfo | undefined,
 
 /// v1.7.3 OpenAI互換サーバー側で何を設定すべきかの案内。ダイアログ内に常設する
 /// （ツールチップは「重ねないと読めない」ので、初回に必ず要る手順はこちらへ出す）。
-function setupHint(provider: Server) {
-  const setup = aiServer(provider).setup;
+function setupHint(provider: Server, endpoint: string) {
+  const setup = presetAt(endpoint)?.setup ?? aiServer(provider).setup;
   if (!setup) return null;
   return (
     <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>

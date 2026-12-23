@@ -675,6 +675,11 @@ fn spoken_part(full: &str) -> &str {
 /// 履歴に残す、道具で調べた結果の頭（まとめでは、ここから後ろを除く）。
 const HISTORY_MARK: &str = "\n\n【この頼みのために道具で得た結果】\n";
 
+/// 履歴の1つから、道具で得た結果を除く。
+fn without_results(content: &str) -> &str {
+    content.split(HISTORY_MARK).next().unwrap_or(content)
+}
+
 /// 1回の頼みの途中の様子（断片を受ける側と道具を動かす側の両方が触る）。
 #[derive(Default)]
 struct Live {
@@ -778,13 +783,28 @@ fn turn_inner(
     // 自分の道具に、つないだスキルカードの道具を足す（回数の上限は大きい方）。
     let skills = crate::skill::connected(&open_project_at(root)?, card);
     let own = ToolSet { tools: own_tools(&world, web), max_steps: max as u32, result_max: READ_CHARS + 100, ..Default::default() };
-    let set = crate::skill::build_on(own, &skills, &job.cancel)?;
+    // 外の AI には、許しが無ければ道具を渡さない（自分で調べる道具も同じ。結果＝資料の中身が送られる）。
+    let withheld = crate::ai_access::tools_blocked(&flow::effective_ai_endpoint(spec)).filter(|_| !own.tools.is_empty() || !skills.is_empty());
+    let set = match &withheld {
+        Some(why) => {
+            // 毎回は言わない。
+            let told = rt().lock().unwrap().panel.get(card).is_some_and(|v| v.iter().any(|l| &l.text == why));
+            if !told {
+                emit(app, card, "tool", why);
+            }
+            ToolSet::withheld(why.clone())
+        }
+        None => crate::skill::build_on(own, &skills, &job.cancel)?,
+    };
     let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt(&world, spec.system.as_deref(), web, &set, wants_action(text)) })];
     for (role, content) in bounded_history(&history) {
+        // 前に手元の AI が道具で得た結果も、許しが無ければ外へ送らない。
+        let content = if withheld.is_some() { without_results(&content) } else { &content };
         messages.push(serde_json::json!({ "role": role, "content": content }));
     }
     let act = set.has_texos() && wants_action(text);
     let note = match (act, wants_action(text)) {
+        _ if withheld.is_some() => String::new(),
         (true, _) => format!("{ACT_NOTE}{}", named_cards(&world, text)),
         (false, true) => CANT_NOTE.to_string(),
         _ => named_files(&world, text),
@@ -1002,7 +1022,7 @@ fn transcript(h: &[(String, String)]) -> String {
         if old.iter().any(|m| content.trim_start().starts_with(m)) {
             continue;
         }
-        let content = content.split(HISTORY_MARK).next().unwrap_or(content);
+        let content = without_results(content);
         len += content.chars().count();
         if !parts.is_empty() && len > SUMMARY_CHARS {
             break;

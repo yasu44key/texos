@@ -14,7 +14,9 @@ interface Access {
   outside: boolean;
   plain: boolean;
   allowed: boolean;
+  send_tool_results: boolean;
   auth: boolean;
+  must_key: boolean;
   has_key: boolean;
 }
 
@@ -108,6 +110,18 @@ export function AiAccessField({ provider, endpoint, voice, onChanged, onReady }:
           <button style={{ ...btn, padding: "1px 6px", fontSize: 11 }} onClick={() => allow(false)}>
             取り消す
           </button>
+          {!voice && (
+            <label style={{ display: "flex", gap: 6, alignItems: "flex-start", marginTop: 4, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={acc.send_tool_results}
+                onChange={(e) => void take(invoke<Access>("ai_access_tools", { provider, endpoint, allow: e.target.checked }), true)}
+              />
+              <span>
+                道具の結果も送る — スキルカードの道具や、エージェントの調べものを使えるようにします。道具が読んだカード・ファイル・ほかのアプリの中身も、このサーバーへ送られます。切のときは、道具を渡しません。
+              </span>
+            </label>
+          )}
         </div>
       )}
       {acc?.has_key ? (
@@ -154,9 +168,11 @@ export function AiAccessField({ provider, endpoint, voice, onChanged, onReady }:
       {acc?.auth && !acc.has_key && !key.trim() && (
         <div style={warn}>
           この接続先はキーが要ります。入れるまで実行できません。{" "}
-          <button style={{ ...btn, padding: "1px 6px", fontSize: 11 }} onClick={() => sendKey("")}>
-            キーなしで使う
-          </button>
+          {!acc.must_key && (
+            <button style={{ ...btn, padding: "1px 6px", fontSize: 11 }} onClick={() => sendKey("")}>
+              キーなしで使う
+            </button>
+          )}
         </div>
       )}
       {err && <div style={warn}>{err}</div>}

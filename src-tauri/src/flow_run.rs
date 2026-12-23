@@ -1339,7 +1339,14 @@ pub(crate) fn eval_filter(
     let spec = if skills.is_empty() {
         spec
     } else if spec.node_kind() == flow::NodeKind::Ai {
-        let set = crate::skill::build(&skills, &job.cancel)?.unattended();
+        let set = match crate::ai_access::tools_blocked(&flow::effective_ai_endpoint(&spec)) {
+            Some(why) => {
+                report.skipped.push(why.clone());
+                job.trace.note(fid, "道具を渡さなかった理由", &why);
+                crate::skill::ToolSet::withheld(why)
+            }
+            None => crate::skill::build(&skills, &job.cancel)?.unattended(),
+        };
         let names: Vec<&str> = set.tools.iter().map(|t| t.name.as_str()).collect();
         job.trace.note(fid, "渡した道具", &names.join("・"));
         let mut s = spec.clone();

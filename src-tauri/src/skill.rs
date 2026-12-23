@@ -70,6 +70,8 @@ pub struct ToolCall {
     pub name: String,
     /// 引数の JSON（文字列のまま。読めなければ、その旨を AI へ返す）。
     pub args: String,
+    /// サーバーが呼び出しに付けてきた、ほかの項目。そのまま返す（Gemini は署名が無いと次の回を断る）。
+    pub rest: serde_json::Map<String, Value>,
 }
 
 /// 使った道具の記録（実行の記録・会話の履歴・出力の末尾に出す）。
@@ -317,6 +319,15 @@ impl ToolSet {
         self.tools.iter().any(|t| t.origin == Origin::Texos)
     }
 
+    /// 道具を渡さないとき（外の AI で、許しが無い）の代わり。できたふりをさせないよう、AI にも伝える。
+    pub(crate) fn withheld(why: String) -> Self {
+        ToolSet {
+            usage: "（いまは道具を使えない設定です。カードやファイル、ほかのアプリを見たり操作したりはできません。道具が要る頼みには、使ったふりをせず、使えないと伝えてください）".into(),
+            notes: vec![why],
+            ..Default::default()
+        }
+    }
+
     /// 人がいない実行（フローの中）用: 確認が要る道具を外し、理由を注記に残す。
     pub(crate) fn unattended(mut self) -> Self {
         let gone: Vec<String> = self.tools.iter().filter(|t| t.confirm).map(|t| t.name.clone()).collect();
@@ -404,6 +415,7 @@ fn parse_text_call(text: &str) -> Option<ToolCall> {
                 Value::String(s) => s.clone(),
                 a => a.to_string(),
             },
+            ..Default::default()
         },
         _ => ToolCall { args: rest.lines().next().unwrap_or("").to_string(), ..Default::default() },
     })
@@ -415,7 +427,7 @@ fn parse_named_call(set: &ToolSet, text: &str) -> Option<ToolCall> {
         let mark = format!("【{}】", t.name);
         let rest = text[text.find(&mark)? + mark.len()..].trim_start();
         let v = serde_json::Deserializer::from_str(rest).into_iter::<Value>().next()?.ok()?;
-        v.is_object().then(|| ToolCall { id: String::new(), name: t.name.clone(), args: v.to_string() })
+        v.is_object().then(|| ToolCall { name: t.name.clone(), args: v.to_string(), ..Default::default() })
     })
 }
 
@@ -520,7 +532,7 @@ pub(crate) fn run_loop(
     unreachable!("最後の回で必ず返る")
 }
 
-fn assistant_message(turn: &Turn, calls: &[ToolCall], native: bool, ollama: bool) -> Value {
+pub(crate) fn assistant_message(turn: &Turn, calls: &[ToolCall], native: bool, ollama: bool) -> Value {
     let mut m = json!({ "role": "assistant", "content": turn.text });
     if !native {
         return m;
@@ -534,7 +546,11 @@ fn assistant_message(turn: &Turn, calls: &[ToolCall], native: bool, ollama: bool
             } else {
                 json!(c.args)
             };
-            json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": args } })
+            let mut v = json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": args } });
+            for (k, x) in &c.rest {
+                v[k] = x.clone();
+            }
+            v
         })
         .collect();
     // 道具の途中の思考は、続きを考えるのに要る（gpt-oss など）。会話の履歴には残さない。
@@ -716,7 +732,7 @@ mod tests {
         (t, msgs, log, with_tools)
     }
     fn call(name: &str, args: &str) -> Turn {
-        Turn { calls: vec![ToolCall { id: "c1".into(), name: name.into(), args: args.into() }], ..Default::default() }
+        Turn { calls: vec![ToolCall { id: "c1".into(), name: name.into(), args: args.into(), ..Default::default() }], ..Default::default() }
     }
     fn say(s: &str) -> Turn {
         Turn { text: s.into(), ..Default::default() }

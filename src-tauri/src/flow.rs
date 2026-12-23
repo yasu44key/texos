@@ -1307,6 +1307,22 @@ fn api_error_text(status: reqwest::StatusCode, body: &str) -> String {
     }
 }
 
+/// 送った項目が断られたときの、次にすること（黙って送り直しはしない）。
+fn refusal_hint(status: u16, why: &str, body: &serde_json::Value) -> &'static str {
+    let w = why.to_lowercase();
+    if !matches!(status, 400 | 404 | 422) {
+        ""
+    } else if w.contains("temperature") && body.get("temperature").is_some() {
+        "\n（このモデルは温度の指定を受け付けません。カードの「温度」を空欄にしてみてください）"
+    } else if w.contains("max_tokens") && body.get("max_tokens").is_some() {
+        "\n（追加パラメータの max_tokens を、max_completion_tokens に書き換えてみてください）"
+    } else if body.get("tools").is_some() && (w.contains("tool") || w.contains("/v1/responses")) {
+        "\n（このモデルでは、道具を使えないのかもしれません。別のモデルを選ぶか、スキルカードの矢印を外してみてください）"
+    } else {
+        ""
+    }
+}
+
 /// v1.8.6 ストリーム断片の種別。本文と思考を取り違えないための区別で、
 /// Thinking は表示のみ（履歴にもログにも残さない）＝呼び出し側が捨てられるようにする。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1752,6 +1768,8 @@ fn stream_ai_chat(
     plan: &crate::ai_models::ThinkPlan,
     messages: &[serde_json::Value],
     tools: Option<&[serde_json::Value]>,
+    // 道具の定義は付けるが、もう使わせない。
+    quiet: bool,
     calls: &mut Vec<crate::skill::ToolCall>,
     cancel: &std::sync::atomic::AtomicBool,
     on_delta: &mut dyn FnMut(ChatChunk, &str),
@@ -1778,6 +1796,9 @@ fn stream_ai_chat(
         }
         if let Some(t) = tools {
             body["tools"] = serde_json::json!(t);
+            if quiet {
+                body["tool_choice"] = serde_json::json!("none");
+            }
         }
         apply_extra_params(&mut body, spec)?;
         let resp = client
@@ -1789,7 +1810,8 @@ fn stream_ai_chat(
         if !resp.status().is_success() {
             // v1.8.9 本文の理由まで出す（従来はステータスだけで原因が分からなかった）。
             let status = resp.status();
-            return Err(api_error_text(status, &resp.text().unwrap_or_default()));
+            let why = api_error_text(status, &resp.text().unwrap_or_default());
+            return Err(format!("{why}{}", refusal_hint(status.as_u16(), &why, &body)));
         }
         for line in std::io::BufReader::new(resp).lines() {
             if cancel.load(Ordering::Relaxed) {
@@ -1889,6 +1911,7 @@ fn stream_ai_chat(
                             serde_json::Value::String(s) => s.clone(),
                             a => a.to_string(),
                         },
+                        ..Default::default()
                     });
                 }
                 if v["done"].as_bool().unwrap_or(false) {
@@ -1924,6 +1947,11 @@ fn collect_openai_calls(deltas: &serde_json::Value, calls: &mut Vec<crate::skill
             c.name = d["function"]["name"].as_str().unwrap_or_default().to_string();
         }
         c.args.push_str(d["function"]["arguments"].as_str().unwrap_or_default());
+        for (k, v) in d.as_object().into_iter().flatten() {
+            if !matches!(k.as_str(), "index" | "id" | "type" | "function") && !v.is_null() {
+                c.rest.insert(k.clone(), v.clone());
+            }
+        }
     }
 }
 
@@ -1945,10 +1973,24 @@ fn converse(
     exec: &mut crate::skill::ToolExec,
     on_part: &mut dyn FnMut(bool, ChatChunk, &str),
 ) -> Result<(crate::skill::Turn, Vec<crate::skill::ToolLog>), String> {
-    let set = spec.toolset.clone().filter(|t| !t.tools.is_empty());
     let ollama = !is_openai_compat(provider);
     let mut own;
     let mut spec = spec;
+    // 外の AI には、許しが無ければ道具を渡さない。組み立てる側でも見ているが、ここが最後の関所。
+    let conn = effective_ai_endpoint(spec);
+    if spec.toolset.as_ref().is_some_and(|t| !t.tools.is_empty()) {
+        if let Some(why) = crate::ai_access::tools_blocked(&conn) {
+            own = spec.clone();
+            own.toolset = Some(std::sync::Arc::new(crate::skill::ToolSet::withheld(why)));
+            spec = &own;
+        }
+    }
+    if let Some(t) = spec.toolset.as_ref().filter(|t| t.tools.is_empty() && !t.usage.is_empty()) {
+        t.add_to_system(&mut messages, true);
+    }
+    let set = spec.toolset.clone().filter(|t| !t.tools.is_empty());
+    // 道具の履歴があるのに定義が無いと断るサーバーがあるので、外へは最後の回も定義を付け、「使わない」と伝える。
+    let keep_defs = (set.is_some() && !ollama && crate::ai_access::outside(&conn)).then(|| set.as_ref().map(|t| t.defs())).flatten();
     let widened = set.is_some() && ollama && spec.num_ctx.filter(|n| *n > 0).is_none();
     if widened {
         own = spec.clone();
@@ -1982,6 +2024,14 @@ fn converse(
         let mut raw = String::new();
         let mut thinking = String::new();
         let mut fresh = turns > 0;
+        // 途中で許しが取り消されたら、道具の結果は送らない。
+        if let Some(why) = (fresh && set.is_some()).then(|| crate::ai_access::tools_blocked(&conn)).flatten() {
+            return Err(why);
+        }
+        let (tools, quiet) = match (tools, &keep_defs) {
+            (None, Some(d)) if native => (Some(d.as_slice()), true),
+            (t, _) => (t, false),
+        };
         turns += 1;
         let mut part = |k: ChatChunk, t: &str| {
             if k == ChatChunk::Thinking {
@@ -1990,7 +2040,7 @@ fn converse(
             on_part(std::mem::take(&mut fresh), k, t);
         };
         let mut calls = Vec::new();
-        turn.cancelled = stream_ai_chat(spec, provider, model, &plan, msgs, tools, &mut calls, cancel, &mut |k, t| match k {
+        turn.cancelled = stream_ai_chat(spec, provider, model, &plan, msgs, tools, quiet, &mut calls, cancel, &mut |k, t| match k {
             ChatChunk::Content => {
                 raw.push_str(t);
                 for (kind, t) in sp.push(t) {
@@ -2105,12 +2155,15 @@ pub(crate) fn list_models_blocking(provider: &str, endpoint: &str) -> Result<Vec
     let client = crate::ai_http::Http::new(|b| b.timeout(std::time::Duration::from_secs(10)))?;
     let base = crate::ai_servers::endpoint_or_default(provider, Some(endpoint));
     let is_openai = is_openai_compat(provider);
-    let path = if is_openai { "/models" } else { "/api/tags" };
+    let query = crate::ai_access::id_of(&base).ok().and_then(|(id, _)| crate::ai_servers::preset_at(&id)).map_or("", |p| &p.list_query);
+    let path = &if is_openai { format!("/models{query}") } else { "/api/tags".to_string() };
     let resp = client
         .get(&base, path)
         .map_err(|e| ai_conn_err(provider, &format!("{base}{path}"), &e))?;
     if !resp.status().is_success() {
-        return Err(format!("モデル一覧の取得に失敗 ({})", resp.status()));
+        // キーの間違いを 400 と本文で伝えるサービスがあるので、理由まで出す。
+        let status = resp.status();
+        return Err(format!("モデル一覧の取得に失敗: {}", api_error_text(status, &resp.text().unwrap_or_default())));
     }
     let v: serde_json::Value = resp.json().map_err(|e| format!("一覧の解析に失敗: {e}"))?;
     let mut out: Vec<String> = if is_openai {
@@ -2922,6 +2975,28 @@ mod tests {
         // 音声などの op カードの保存も同じ検査を通る。ComfyUI は対象外。
         assert!(check_endpoints(r#"{"op":"voice","ai_endpoint":"https://h/v1?api_key=pw"}"#).is_err());
         assert!(check_before_save(r#"{"builtin":"t2i","backend":"comfyui","endpoint":"http://me:pw@h:8188"}"#).is_ok());
+    }
+
+    /// Gemini は、呼び出しに付けた署名（知らない項目）を次の回で返さないと断る。
+    #[test]
+    fn unknown_call_fields_are_sent_back() {
+        let mut calls = Vec::new();
+        let sig = serde_json::json!({ "google": { "thought_signature": "S1" } });
+        collect_openai_calls(&serde_json::json!([{ "index": 0, "id": "c1", "type": "function", "extra_content": sig, "function": { "name": "list_cards", "arguments": "{" } }]), &mut calls);
+        collect_openai_calls(&serde_json::json!([{ "index": 0, "function": { "arguments": "}" } }]), &mut calls);
+        assert_eq!((calls.len(), calls[0].args.as_str(), calls[0].rest.len()), (1, "{}", 1));
+        let m = crate::skill::assistant_message(&crate::skill::Turn::default(), &calls, true, false);
+        assert_eq!(m["tool_calls"][0]["extra_content"], sig);
+        assert_eq!(m["tool_calls"][0]["type"], "function");
+    }
+
+    #[test]
+    fn refusals_say_what_to_do() {
+        let b = serde_json::json!({ "temperature": 0.2, "tools": [] });
+        assert!(refusal_hint(400, "`temperature` may only be set to 1", &b).contains("温度"));
+        assert!(refusal_hint(400, "Function tools are not supported. use /v1/responses", &b).contains("道具"));
+        assert_eq!(refusal_hint(400, "temperature", &serde_json::json!({})), "");
+        assert_eq!(refusal_hint(500, "tool", &b), "");
     }
 
     #[test]

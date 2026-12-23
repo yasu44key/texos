@@ -135,6 +135,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
     { label: string; kind: string }[]
   >([]); // v1.4.4 接続資料（kind: image|text|other）
   // V2.4 スキルカード: このターンで使った道具と、人の確認を待っている道具。
+  const [note, setNote] = useState<string | null>(null);
   const [tools, setTools] = useState<{ name: string; args: string; state: "run" | "done" | "error" }[]>([]);
   const { asking, setAsking, answer } = useToolAsk(objId);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -229,6 +230,10 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
         });
       }
     ).then(keep);
+    // V2.4 外の AI に道具を渡さなかった理由（許可を入れるまで、頼むたびに届く）。
+    listen<{ id: string; text: string }>("ai-chat-note", (e) => {
+      if (e.payload.id === objId) setNote(e.payload.text);
+    }).then(keep);
     listen<{ id: string; error: string | null }>("ai-chat-done", (e) => {
       if (e.payload.id !== objId) return;
       setTools([]);
@@ -264,6 +269,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
     setInput("");
     setError(null);
     setBusy(true);
+    setNote(null);
     setStreaming("");
     setThinking(null);
     setTools([]);
@@ -561,6 +567,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
             live={busy && !streaming}
           />
         )}
+        {note && <div style={{ fontSize: 11, color: "#e0a35c", lineHeight: 1.5 }}>{note}</div>}
         {tools.map((t, i) => (
           <div key={`tool${i}`} title={t.args} style={{ fontSize: 11, color: "var(--panel-muted, #9fc9b3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             <IconText icon="puzzle" gap={4}>
