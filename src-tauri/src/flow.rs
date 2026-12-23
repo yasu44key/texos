@@ -800,7 +800,7 @@ pub fn run_builtin(
                 if !in_block {
                     if let Some(rest) = t.strip_prefix("```") {
                         in_block = true;
-                        cur_lang = rest.trim().to_lowercase();
+                        cur_lang = fence_lang(rest);
                         cur.clear();
                     }
                 } else if t.starts_with("```") {
@@ -820,13 +820,13 @@ pub fn run_builtin(
             if !code.is_empty() && !code.ends_with('\n') {
                 code.push('\n'); // 末尾改行（コンパイラ・POSIXツールが好む）
             }
-            // 拡張子: output_ext 指定 > 言語からの推定 > 言語トークン > txt
+            // 拡張子: output_ext 指定 > 言語名 > 中身から（言語名が無いとき。分からなければ txt）
             let ext = spec
                 .output_ext
                 .clone()
                 .map(|e| e.trim().trim_start_matches('.').to_string())
                 .filter(|e| !e.is_empty())
-                .unwrap_or_else(|| lang_to_ext(&lang));
+                .unwrap_or_else(|| lang_to_ext(&lang, &code));
             Ok((code.into_bytes(), ext, "text/plain".into()))
         }
         // --- v1.5.12 P1: Unix標準テキストフィルタ（標準フィルタ充実検討 §3）。
@@ -1068,8 +1068,19 @@ fn parse_field_ranges(s: &str) -> Result<Vec<(usize, usize)>, String> {
     Ok(out)
 }
 
-/// md_codeblock: フェンスの言語トークンから出力拡張子を推定（未知はトークンをそのまま）。
-fn lang_to_ext(lang: &str) -> String {
+/// 囲いの ``` のあとから言語名を取る。`python title="a"`・`c:main.c`・`{.python}` のような書き足しは落とす。
+fn fence_lang(rest: &str) -> String {
+    rest.trim()
+        .trim_start_matches(['{', '.'])
+        .split(|c: char| c.is_whitespace() || matches!(c, ':' | ',' | '{' | '}'))
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
+}
+
+/// md_codeblock: 言語名から出力拡張子を選ぶ。言語名が無い・拡張子にできないときは中身を見る。
+/// 知らない言語名は、そのまま拡張子にする。
+fn lang_to_ext(lang: &str, code: &str) -> String {
     match lang {
         "c" => "c",
         "cpp" | "c++" | "cxx" | "cc" => "cpp",
@@ -1091,8 +1102,16 @@ fn lang_to_ext(lang: &str) -> String {
         "sh" | "bash" | "shell" | "zsh" => "sh",
         "powershell" | "ps1" => "ps1",
         "bat" | "batch" | "cmd" => "bat",
-        "" => "txt",
-        other => other,
+        "csharp" | "c#" => "cs",
+        "markdown" => "md",
+        "perl" => "pl",
+        "haskell" => "hs",
+        "latex" => "tex",
+        "mermaid" => "mmd",
+        "text" | "plaintext" | "plain" => "txt",
+        "" | "code" => crate::text_kind::guess_ext(code),
+        other if other.chars().all(|c| c.is_ascii_alphanumeric()) => other,
+        _ => crate::text_kind::guess_ext(code),
     }
     .to_string()
 }
@@ -3031,6 +3050,21 @@ mod tests {
         let (out, ext, _) = run_builtin(&s, "md_codeblock", md.as_bytes()).unwrap();
         assert_eq!(ext, "py"); // 言語トークン py → 拡張子 py
         assert_eq!(String::from_utf8(out).unwrap(), "print(1)\n");
+    }
+
+    #[test]
+    fn md_codeblock_names_the_file_by_its_contents() {
+        let s = spec(r#"{"builtin":"md_codeblock"}"#);
+        let ext = |md: &str| run_builtin(&s, "md_codeblock", md.as_bytes()).unwrap().1;
+        assert_eq!(ext("```\nimport os\nprint(os.getcwd())\n```"), "py");
+        assert_eq!(ext("```\n品名,在庫\nペン,12\n```"), "csv");
+        assert_eq!(ext("```\nただの文章です。\n```"), "txt");
+        // 言語名の書き足しは落とし、言語名があればそちらを使う。
+        assert_eq!(ext("```python title=\"a.py\"\nx\n```"), "py");
+        assert_eq!(ext("```c:main.c\nx\n```"), "c");
+        assert_eq!(ext("```csharp\nx\n```"), "cs");
+        let s = spec(r#"{"builtin":"md_codeblock","output_ext":"dat"}"#);
+        assert_eq!(run_builtin(&s, "md_codeblock", b"```\nimport os\n```").unwrap().1, "dat");
     }
 
     #[test]

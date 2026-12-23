@@ -21,6 +21,8 @@ pub struct ClipboardPaste {
     pub id: Option<String>,
     /// v1.5.12: CF_HDROP のパス一覧（kind="files"）。フロントが D&D と同一経路で取り込む。
     pub paths: Option<Vec<String>>,
+    /// kind="text" のとき、中身から選んだ拡張子（種類を選ぶ画面で最初に選んでおく）。
+    pub ext: Option<String>,
 }
 
 /// Paste the OS clipboard at (x, y). An image becomes a new 仮身 backed by a
@@ -52,6 +54,7 @@ pub(crate) fn paste_clipboard(x: f64, y: f64, state: State<AppState>) -> Result<
             text: None,
             id: Some(vid),
             paths: None,
+            ext: None,
         });
     }
 
@@ -70,6 +73,7 @@ pub(crate) fn paste_clipboard(x: f64, y: f64, state: State<AppState>) -> Result<
             text: None,
             id: None,
             paths: Some(paths),
+            ext: None,
         });
     }
 
@@ -77,6 +81,7 @@ pub(crate) fn paste_clipboard(x: f64, y: f64, state: State<AppState>) -> Result<
         if !text.trim().is_empty() {
             return Ok(ClipboardPaste {
                 kind: "text".into(),
+                ext: Some(text_kind::guess_ext(&text).into()),
                 text: Some(text),
                 id: None,
                 paths: None,
@@ -85,6 +90,7 @@ pub(crate) fn paste_clipboard(x: f64, y: f64, state: State<AppState>) -> Result<
     }
     Ok(ClipboardPaste {
         kind: "empty".into(),
+        ext: None,
         text: None,
         id: None,
         paths: None,
@@ -93,13 +99,23 @@ pub(crate) fn paste_clipboard(x: f64, y: f64, state: State<AppState>) -> Result<
 
 /// v1.3.1: pasted text becomes a REGULAR object — a .txt real body in the CAS
 /// with a 仮身 card (画像貼り付けと同格). コミットでファイル化、矢印リンク可。
+/// ext・label は貼り付けで選んだ種類と名前（label は拡張子つき）。無ければ .txt・最初の行。
 #[tauri::command]
-pub(crate) fn create_text_object(text: String, x: f64, y: f64, state: State<AppState>) -> Result<String, String> {
+pub(crate) fn create_text_object(
+    text: String,
+    x: f64,
+    y: f64,
+    ext: Option<String>,
+    label: Option<String>,
+    state: State<AppState>,
+) -> Result<String, String> {
+    let ext = check_ext(ext.as_deref().unwrap_or("txt"))?;
+    let mime = util::mime_for_ext(&ext).unwrap_or("text/plain");
     let guard = state.current.lock().unwrap();
     let p = guard.as_ref().ok_or("プロジェクトが開かれていません")?;
     let bytes = text.as_bytes();
     let hash = cas::store_bytes(&p.cas_root, bytes).map_err(|e| e.to_string())?;
-    db::insert_real_body(&p.conn, &hash, "text/plain", bytes.len() as u64, Some("txt"))
+    db::insert_real_body(&p.conn, &hash, mime, bytes.len() as u64, Some(&ext))
         .map_err(|e| e.to_string())?;
     // Label from the first non-empty line.
     let first = text
@@ -107,15 +123,33 @@ pub(crate) fn create_text_object(text: String, x: f64, y: f64, state: State<AppS
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("");
-    let label: String = if first.is_empty() {
+    let label: String = if let Some(l) = label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+        l.into()
+    } else if first.is_empty() {
         "貼り付けテキスト".into()
     } else {
         first.chars().take(24).collect()
     };
     let vid = uuid();
-    db::insert_virtual_body(&p.conn, &vid, &hash, &label, x, y, None, None)
+    // 同じ中身を別の種類で貼っても潰れないよう、ext/MIME は仮身側に持つ（create_empty_object と同じ）。
+    p.conn
+        .execute(
+            "INSERT INTO virtual_bodies
+                (id, real_id, label, pos_x, pos_y, created_at, ext, mime_type)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![vid, hash, label, x, y, db::now_ms(), ext, mime],
+        )
         .map_err(|e| e.to_string())?;
     Ok(vid)
+}
+
+/// 人が選んだ拡張子を整える（点なし・小文字・英数字だけ）。
+fn check_ext(ext: &str) -> Result<String, String> {
+    let ext = ext.trim().trim_start_matches('.').to_lowercase();
+    if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("拡張子は英数字で指定してください（例: md, py, csv）".into());
+    }
+    Ok(ext)
 }
 
 /// メニュー再編（2026-07-12）: 「新規ファイルを作成」= 型（拡張子）を選んで空の仮身カード
@@ -135,10 +169,7 @@ pub(crate) fn create_empty_object(
 ) -> Result<String, String> {
     let guard = state.current.lock().unwrap();
     let p = guard.as_ref().ok_or("プロジェクトが開かれていません")?;
-    let ext = ext.trim().trim_start_matches('.').to_lowercase();
-    if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("拡張子は英数字で指定してください（例: md, py, csv）".into());
-    }
+    let ext = check_ext(&ext)?;
     let mime = util::mime_for_ext(&ext).unwrap_or("text/plain");
     let hash = cas::store_bytes(&p.cas_root, b"").map_err(|e| e.to_string())?;
     db::insert_real_body(&p.conn, &hash, mime, 0, Some(&ext)).map_err(|e| e.to_string())?;

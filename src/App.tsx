@@ -151,6 +151,7 @@ import {
   buildBulkItems,
   buildCanvasMenu,
   buildNewFileSub,
+  PASTE_TEXT_TYPES,
   buildNoteMenu,
   buildObjectMenu,
   buildShapeMenu,
@@ -306,7 +307,7 @@ function App() {
     allowEmpty?: boolean;
     // メニュー再編（2026-07-12）: 2入力欄プロンプト（新規ファイル「その他の拡張子」= 名前＋拡張子）。
     label?: string;
-    field2?: { label: string; initial?: string };
+    field2?: { label: string; initial?: string; choices?: [string, string][] };
     /// v1.8: 複数行入力（生JSONの編集など）。Enter は改行・Ctrl+Enter で確定。
     multiline?: boolean;
     onConfirm: (v: string, v2?: string) => void;
@@ -1735,7 +1736,8 @@ function App() {
         // 言語を指定すると拡張子も自動推定（c→.c, py→.py …）。そのままgcc等へ繋げる。
         setPrompt({
           title: "コード抽出: 言語（空欄=最初のブロック。例 c / py / rust）",
-          initial: "c",
+          initial: "",
+          allowEmpty: true,
           onConfirm: (lang) => {
             const l = lang.trim().toLowerCase();
             create(l ? `コード抽出: ${l}` : "コード抽出", {
@@ -4687,7 +4689,7 @@ function App() {
   const handlePaste = useCallback(
     async (canvasX: number, canvasY: number, linkFrom?: string) => {
       try {
-        const res = await invoke<{ kind: string; text: string | null; id: string | null; paths: string[] | null }>(
+        const res = await invoke<{ kind: string; text: string | null; id: string | null; paths: string[] | null; ext: string | null }>(
           "paste_clipboard",
           { x: canvasX, y: canvasY }
         );
@@ -4699,17 +4701,45 @@ function App() {
           // Ctrl+C で覚えた図形を貼った。
         } else if (res.kind === "text" && res.text) {
           const t = res.text.trim();
-          let vid: string;
+          const placed = async (vid: string) => {
+            pushUndo([{ kind: "delete", ids: [vid] }]);
+            await refresh();
+            if (linkFrom) await linkNewNode(linkFrom, vid);
+          };
           if (/^https?:\/\/\S+$/i.test(t)) {
-            vid = await invoke<string>("create_url", { title: "", url: t, x: canvasX, y: canvasY });
+            await placed(await invoke<string>("create_url", { title: "", url: t, x: canvasX, y: canvasY }));
           } else {
-            // v1.3.1: テキストも画像と同格 — CASに.txt実身を作り仮身カード化。
+            // v1.3.1: テキストも画像と同格 — CASに実身を作り仮身カード化。
             // コミットでファイル化、矢印リンク・図形グループの対象になる。
-            vid = await invoke<string>("create_text_object", { text: res.text, x: canvasX, y: canvasY });
+            // 名前と種類（拡張子）は人が選ぶ。中身から見分けた種類を先に選んでおき、Enter だけでも進める。
+            const text = res.text;
+            const guess = res.ext ?? "txt";
+            // 名前はそのままファイル名になるので、使えない文字を置き換える。
+            // eslint-disable-next-line no-control-regex
+            const safe = (n: string) => n.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/[. ]+$/, "").trim();
+            setPrompt({
+              title: "テキストを貼り付け",
+              label: "名前",
+              initial: safe([...(t.split("\n")[0] ?? "").replace(/^[#\s]+/, "")].slice(0, 24).join("")) || "貼り付けテキスト",
+              allowEmpty: true,
+              field2: {
+                label: "種類（ほかの拡張子も入力できます）",
+                initial: guess,
+                choices: PASTE_TEXT_TYPES.some(([, v]) => v === guess) ? PASTE_TEXT_TYPES : [...PASTE_TEXT_TYPES, [`.${guess}`, guess]],
+              },
+              onConfirm: async (name, e) => {
+                const ext = (e ?? guess).replace(/^\./, "").toLowerCase();
+                const base = safe(name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, -ext.length - 1) : name);
+                try {
+                  await placed(
+                    await invoke<string>("create_text_object", { text, x: canvasX, y: canvasY, ext, label: `${base || "貼り付けテキスト"}.${ext}` })
+                  );
+                } catch (err) {
+                  setConfirm({ title: "貼り付けできませんでした", message: String(err), okLabel: "OK", onConfirm: () => setConfirm(null) });
+                }
+              },
+            });
           }
-          pushUndo([{ kind: "delete", ids: [vid] }]);
-          await refresh();
-          if (linkFrom) await linkNewNode(linkFrom, vid);
         } else if (res.kind === "files" && res.paths?.length) {
           // v1.5.12: ファイルのペースト = ドラッグインと同一動作（v1.3.4 の案内止まりを改定）。
           // handleDropFiles がカスケード配置・ドロップポイント投入・作成UNDO・導入ハイライト

@@ -423,7 +423,9 @@ class DryRun:
                 t = line.lstrip()
                 if not in_block:
                     if t.startswith("```"):
-                        in_block, cur_lang, cur = True, t[3:].strip().lower(), []
+                        # flow.rs fence_lang と同じ（言語名のあとの書き足しは落とす）
+                        cur_lang = re.split(r"[\s:,{}]", t[3:].strip().lstrip("{."))[0].lower()
+                        in_block, cur = True, []
                 elif t.startswith("```"):
                     in_block = False
                     if found is None and (want is None or cur_lang == want):
@@ -439,6 +441,8 @@ class DryRun:
             if code and not code.endswith("\n"):
                 code += "\n"
             ext = (spec.get("output_ext") or "").strip().lstrip(".") or _lang_ext(lang)
+            if not lang and not spec.get("output_ext"):
+                print(f"  [{self.label(cid)}] 言語名の無いブロックです。本体は中身を見て拡張子を決めます（試走では .txt）")
             return code.encode("utf-8"), ext, "text/plain"
         if name == "text_convert":
             # nkf 相当（→UTF-8）。auto は BOM → UTF-8厳密 → 推定。ここでは chardetng の

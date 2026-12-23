@@ -119,7 +119,7 @@ def 切り出す(md: str) -> str | None:
         t = line.lstrip()
         if not inb:
             if t.startswith(FENCE):
-                inb, lang, cur = True, t[3:].strip().lower(), []
+                inb, lang, cur = True, re.split(r"[\s:,{}]", t[3:].strip().lstrip("{."))[0].lower(), []
         elif t.startswith(FENCE):
             inb = False
             if found is None and lang in ("python", "py"):

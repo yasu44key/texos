@@ -707,6 +707,7 @@ mod agent;
 mod mcp_bridge;
 mod mcp_client;
 mod mcp_http;
+mod text_kind;
 // 新規プロジェクトの初期カード。crate::starter:: で参照（入口は project::create_new_project_at）。
 mod starter;
 // v2.1 編集権と「表示のみ」

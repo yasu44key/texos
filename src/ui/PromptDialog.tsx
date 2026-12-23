@@ -10,7 +10,8 @@ interface PromptDialogProps {
   /// 任意の2つ目の入力欄（例:「新規ファイルを作成 → その他の拡張子」の拡張子欄）。
   /// 指定時は onConfirm の第2引数で値が返る。2欄目が空欄の OK はキャンセル扱い
   ///（1欄目の空欄=キャンセルと同じ流儀。allowEmpty は1欄目にだけ効く）。
-  field2?: { label: string; initial?: string };
+  /// choices は押すと2欄目に入る候補（[見出し, 値]）。ほかの値も打てる。
+  field2?: { label: string; initial?: string; choices?: [string, string][] };
   /// v1.8: 複数行入力（JSON など）。等幅・折り返しなしの textarea になり、
   /// Enter は改行、確定は Ctrl+Enter（または OK）。
   multiline?: boolean;
@@ -131,6 +132,27 @@ export function PromptDialog({ title, initial, allowEmpty, label, field2, multil
         {field2 && (
           <>
             <div style={fieldLabelStyle}>{field2.label}</div>
+            {field2.choices && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxWidth: 440, marginBottom: 8 }}>
+                {field2.choices.map(([name, v]) => (
+                  <button
+                    key={v}
+                    aria-pressed={value2 === v}
+                    onClick={() => {
+                      setValue2(v);
+                      inputRef.current?.focus(); // そのまま Enter で決められるように
+                    }}
+                    style={{
+                      ...btnStyle(value2 === v ? "#3a6fb0" : "var(--panel-btn-bg, #2a3346)", value2 === v ? "#ffffff" : "var(--panel-text, #aeb8cc)"),
+                      padding: "5px 10px",
+                      fontSize: 12,
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
             <input
               value={value2}
               onChange={(e) => setValue2(e.target.value)}

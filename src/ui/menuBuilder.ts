@@ -1346,6 +1346,20 @@ export const NEW_FILE_TYPES: [string, string][] = [
   ["HTML", "html"],
 ];
 
+/// 貼り付けた文章の種類の候補（ほかの拡張子は欄に打てる）。
+export const PASTE_TEXT_TYPES: [string, string][] = [
+  ["テキスト .txt", "txt"],
+  ["Markdown .md", "md"],
+  ["CSV .csv", "csv"],
+  ["TSV .tsv", "tsv"],
+  ["JSON .json", "json"],
+  ["HTML .html", "html"],
+  ["YAML .yaml", "yaml"],
+  ["XML .xml", "xml"],
+  ["Python .py", "py"],
+  ["JavaScript .js", "js"],
+];
+
 /// Windows の「新規作成」メニュー方式: 型（拡張子）を選び、名前を付けて空の仮身カードを作る。
 /// 名前欄は名前部分のみ（拡張子は自動で付く）・空欄なら「新規.拡張子」。
 /// 表示名「名前.拡張子」＝実ファイル名の予約（コミット時にその名で書き出し）。
@@ -1958,7 +1972,7 @@ export function buildCanvasMenu(
     // ── 作成・配置系（よく使う。トップに残す）──
     {
       label: "クリップボードから貼り付け",
-      hint: "OSのクリップボードの内容（画像・テキスト・URL）をカードとして取り込みます。",
+      hint: "OSのクリップボードの内容（画像・テキスト・URL）をカードとして取り込みます。テキストは、名前と種類（.txt・.md・.csv など）を選べます。",
       shortcut: "Ctrl+V",
       onClick: () => a.paste(pos.canvasX, pos.canvasY),
     },
