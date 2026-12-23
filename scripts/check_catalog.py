@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """内蔵カードの台帳（src/catalog/builtins.json）と、まだ台帳へ移していない所の食い違いを調べる。
 
-docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §3.2。段階0b・0c で設定画面とメニューと指南を
-台帳から作るようになったら、この検査は役目を終える。
+docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §3.2。設定画面の項目は段階0b で台帳へ移した。
+段階0c でメニューと指南も台帳から作るようになったら、この検査は役目を終える。
 
     python scripts/check_catalog.py      # 食い違いがあれば一覧を出して終了コード 1
 
@@ -18,7 +18,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# 専用の設定画面を持つので BUILTIN_SCHEMAS に無くてよいもの。
+# 専用の設定画面を持つので台帳に dialog が無くてよいもの。
 OWN_DIALOG = {"ai", "t2i", "agent", "construct"}
 # コンストラクタに組ませない（指南に出さない）もの。
 NOT_IN_GUIDE = {"ai", "t2i", "t23d", "agent", "construct", "select", "voice_send", "import_new",
@@ -30,18 +30,19 @@ def read(rel: str) -> str:
 
 
 def main() -> int:
-    cat = {b["name"] for b in json.loads(read("src/catalog/builtins.json"))["builtins"]}
+    data = json.loads(read("src/catalog/builtins.json"))
+    cat = {b["name"] for b in data["builtins"]}
     problems: list[str] = []
 
-    # 設定画面の項目（BuiltinFilterDialog.tsx の BUILTIN_SCHEMAS）。op_* はオペレーションカードで builtin ではない。
-    dlg = read("src/ui/BuiltinFilterDialog.tsx")
-    body = dlg[dlg.index("export const BUILTIN_SCHEMAS"):]
-    body = body[:body.index("\n};\n")]
-    schemas = {m for m in re.findall(r"^  ([a-z0-9_]+): \{", body, re.M) if not m.startswith("op_")}
-    for n in sorted(schemas - cat):
-        problems.append(f"設定画面（BUILTIN_SCHEMAS）にあって台帳に無い: {n}")
-    for n in sorted(cat - schemas - OWN_DIALOG):
-        problems.append(f"台帳にあって設定画面（BUILTIN_SCHEMAS）に無い: {n}（専用画面なら OWN_DIALOG へ）")
+    # 設定画面の項目（段階0b で台帳の dialog へ移した）。専用画面のカード以外は dialog を持つ。
+    with_dialog = {b["name"] for b in data["builtins"] if b.get("dialog")}
+    for n in sorted(cat - with_dialog - OWN_DIALOG):
+        problems.append(f"台帳の {n} に設定画面の項目（dialog）がありません（専用画面なら OWN_DIALOG へ）")
+    for n in sorted(with_dialog & OWN_DIALOG):
+        problems.append(f"台帳の {n} は専用画面（OWN_DIALOG）なのに dialog があります")
+    for o in data["op_cards"]:
+        if not o["name"].startswith("op_"):
+            problems.append(f"op_cards の {o['name']} は op_ で始まりません")
 
     # コンストラクタの指南（construct_guide.md の「builtin の name」の節）。
     guide = read("python/construct_guide.md")
@@ -60,7 +61,7 @@ def main() -> int:
     if problems:
         print("\n".join(problems))
         return 1
-    print(f"台帳 {len(cat)} 件: 設定画面・指南と食い違いなし")
+    print(f"台帳 {len(cat)} 件: 設定画面の項目・指南と食い違いなし")
     return 0
 
 

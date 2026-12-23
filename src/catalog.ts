@@ -17,9 +17,19 @@ export interface CatalogBuiltin {
   no_output?: boolean;
   mcp?: { creatable?: boolean };
   dryrun?: { unsupported?: string };
+  /** 設定画面の項目（BuiltinFilterDialog.tsx の BuiltinSchema の形）。専用画面のカードには無い。 */
+  dialog?: unknown;
 }
 
-export const CATALOG: CatalogBuiltin[] = (raw as { builtins: CatalogBuiltin[] }).builtins;
+/** オペレーションカード（builtin ではない）の設定画面。 */
+export interface CatalogOpCard {
+  name: string;
+  dialog: unknown;
+}
+
+const CAT = raw as unknown as { builtins: CatalogBuiltin[]; op_cards: CatalogOpCard[] };
+export const CATALOG: CatalogBuiltin[] = CAT.builtins;
+export const OP_CARDS: CatalogOpCard[] = CAT.op_cards;
 
 const BY_NAME = new Map(CATALOG.map((b) => [b.name, b]));
 

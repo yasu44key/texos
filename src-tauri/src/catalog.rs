@@ -51,6 +51,9 @@ pub(crate) struct Builtin {
     pub no_output: bool,
     #[serde(default)]
     pub mcp: Mcp,
+    /// 設定画面の項目（BuiltinFilterDialog.tsx が読む。専用画面のカードには無い）。
+    #[serde(default)]
+    pub dialog: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -198,6 +201,39 @@ mod tests {
             let lit = format!("\"{}\"", b.name);
             assert!(src.contains(&lit), "台帳の {} に振る舞いが見つかりません（flow.rs・flow_run.rs）", b.name);
         }
+    }
+
+    /// 設定画面の項目（dialog.fields のキーと dialog.fixed のキー）が、FilterSpec の項目か
+    /// ＝画面で入れた値を実行の側が読むか（V2.4 段階0b。前は TSX のコメントで「一致させること」と頼むだけだった）。
+    #[test]
+    fn dialog_keys_are_filter_spec_fields() {
+        let src = include_str!("flow.rs");
+        let start = src.find("pub struct FilterSpec {").unwrap();
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        let fields: HashSet<&str> = body
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("pub "))
+            .filter_map(|l| l.split_once(':').map(|(k, _)| k.trim().trim_start_matches("r#")))
+            .collect();
+        assert!(fields.len() > 50, "FilterSpec の項目を {} 件しか読めませんでした", fields.len());
+        let mut checked = 0;
+        for b in all() {
+            let Some(d) = &b.dialog else { continue };
+            let mut keys: Vec<&str> = d["fields"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{}: dialog.fields がありません", b.name))
+                .iter()
+                .map(|f| f["key"].as_str().unwrap_or_else(|| panic!("{}: key の無い項目", b.name)))
+                .collect();
+            if let Some(fx) = d["fixed"].as_object() {
+                keys.extend(fx.keys().map(|k| k.as_str()));
+            }
+            for k in keys {
+                assert!(fields.contains(k), "台帳の {} の設定画面の {k} を FilterSpec が読みません", b.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 50, "設定画面の項目を {checked} 件しか見ていません");
     }
 
     /// 逆向き: run_builtin が知っている名前が台帳にあるか。

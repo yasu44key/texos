@@ -2,7 +2,7 @@
 """カードカタログ（事典）を組む — カードの種類を1枚ずつ「押せる標本」として並べる。
 
 **手書きしない。** 内蔵カードの一覧・項目名・既定値は、UI が実際に使っている
-`src/ui/BuiltinFilterDialog.tsx` の `BUILTIN_SCHEMAS` から node で抜き出して使う。
+内蔵カードの台帳 `src/catalog/builtins.json`（設定画面も同じ台帳から項目を作る）を読んで使う。
 だから TexoS 側にカードが増えれば、このスクリプトを流し直すだけで事典が追いつく
 （手書きの事典は次のリリースで嘘になる —— それが一番避けたいこと）。
 
@@ -17,7 +17,6 @@
 import io
 import json
 import os
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -30,20 +29,11 @@ MODEL = "gemma4:latest"          # §2-1: この環境の ollama list で確認�
 
 
 def load_schemas() -> dict:
-    """BuiltinFilterDialog.tsx の BUILTIN_SCHEMAS を node に評価させて取り出す。"""
-    src = io.open(os.path.join(REPO, "src", "ui", "BuiltinFilterDialog.tsx"),
-                  encoding="utf-8").read().splitlines(True)
-    start = next(i for i, l in enumerate(src) if l.startswith("export const BUILTIN_SCHEMAS"))
-    end = next(i for i, l in enumerate(src) if i > start and l.startswith("};"))
-    body = "".join(src[start:end + 1]).replace(
-        "export const BUILTIN_SCHEMAS: Record<string, BuiltinSchema> =", "const S =")
-    tmp = os.path.join(os.environ.get("TEMP", "."), "_texos_schemas.mjs")
-    io.open(tmp, "w", encoding="utf-8").write(
-        body + "\nprocess.stdout.write(JSON.stringify(S));\n")
-    r = subprocess.run(["node", tmp], capture_output=True, text=True, encoding="utf-8")
-    if r.returncode:
-        raise SystemExit("BUILTIN_SCHEMAS を読めませんでした:\n" + r.stderr[:500])
-    return json.loads(r.stdout)
+    """設定画面の項目（名前 → 見出し・固定キー・項目）を台帳から読む（V2.4 段階0b）。"""
+    cat = json.load(io.open(os.path.join(REPO, "src", "catalog", "builtins.json"), encoding="utf-8"))
+    out = {b["name"]: b["dialog"] for b in cat["builtins"] if b.get("dialog")}
+    out.update({o["name"]: o["dialog"] for o in cat["op_cards"]})
+    return out
 
 
 # ---------------------------------------------------------------- 標本の材料
@@ -221,7 +211,7 @@ def main() -> int:
     )
 
     doc = ["# カード事典（TexoS）", "",
-           "内蔵カードの一覧。`src/ui/BuiltinFilterDialog.tsx` の `BUILTIN_SCHEMAS` から生成。",
+           "内蔵カードの一覧。台帳 `src/catalog/builtins.json` から生成。",
            "フローの組み方は `docs/AIエージェント向け_フロー構築規約.md` を見ること。", ""]
 
     made: dict[str, str] = {}
