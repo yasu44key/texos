@@ -8,6 +8,7 @@ import { Canvas, screenToCanvas, type Transform, type CanvasApi } from "./canvas
 import { LinkLayer, center as nodeCenter, edgePoint as nodeEdgePoint, type NodeBox, type RelationInfo } from "./canvas/LinkLayer";
 import { ObjectCard, CARD_W, CARD_H } from "./objects/ObjectCard";
 import { AGENT_PANEL_W } from "./objects/AgentPanel";
+import { newCardAi } from "./aiServers";
 import { NoteCard } from "./objects/NoteCard";
 import { ShapeCard, type ShapeInfo } from "./objects/ShapeCard";
 import { pointInShape, hitPolygonJson, shapeHitKey } from "./shapes/hit";
@@ -1554,9 +1555,7 @@ function App() {
           label: "コンストラクタ",
           spec: JSON.stringify({
             builtin: "construct",
-            provider: "openai",
-            model: "swift-1.5-iq2_xs",
-            endpoint: "http://127.0.0.1:8080/v1",
+            ...newCardAi("construct"),
             accept_mime: "text/*",
             output_ext: "md",
             prefix: "構築レポート",
@@ -1573,9 +1572,7 @@ function App() {
           label: "エージェント",
           spec: JSON.stringify({
             builtin: "agent",
-            provider: "openai",
-            model: "swift-1.5-iq2_xs",
-            endpoint: "http://127.0.0.1:8080/v1",
+            ...newCardAi("agent"),
             max_lookups: 3,
           }),
           create: { x: canvasX, y: canvasY, linkFrom },
@@ -1589,8 +1586,7 @@ function App() {
         const spec = {
           builtin: "ai",
           mode: chat ? "chat" : "transform",
-          provider: "ollama",
-          model: "gemma3:latest",
+          ...newCardAi("ai"),
           system: chat
             ? "あなたは親切で簡潔なアシスタントです。"
             : "あなたは有能なアシスタントです。簡潔なMarkdownで答えてください。",

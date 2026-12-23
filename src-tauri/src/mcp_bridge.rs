@@ -1317,8 +1317,8 @@ fn read_card_text(b: &Bridge, params: &Value) -> R {
 
 fn list_ai_models(params: &Value) -> R {
     let provider = p_opt_str(params, "provider").unwrap_or("ollama").to_string();
-    if !matches!(provider.as_str(), "ollama" | "lmstudio" | "openai") {
-        return Err(McpErr::new("invalid_params", "provider は ollama / lmstudio / openai のいずれかです"));
+    if !crate::ai_servers::known(&provider) {
+        return Err(McpErr::new("invalid_params", &format!("provider は {} のいずれかです", crate::ai_servers::names())));
     }
     let endpoint = p_opt_str(params, "endpoint").map(str::to_string);
     let models = ai_list_models(Some(provider.clone()), endpoint.clone())
@@ -1409,8 +1409,8 @@ fn validate_ai(spec: &Map<String, Value>) -> Result<(), McpErr> {
         return Err(McpErr::new("invalid_spec", "AI カードには model が必要です（list_ai_models で実機のモデルを確認して指定してください）"));
     }
     if let Some(pv) = spec.get("provider").and_then(Value::as_str) {
-        if !matches!(pv, "ollama" | "lmstudio" | "openai") {
-            return Err(McpErr::new("invalid_spec", "provider は ollama / lmstudio / openai のいずれかです"));
+        if !crate::ai_servers::known(pv) {
+            return Err(McpErr::new("invalid_spec", &format!("provider は {} のいずれかです", crate::ai_servers::names())));
         }
     }
     if let Some(t) = spec.get("think").and_then(Value::as_str) {

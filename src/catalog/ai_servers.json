@@ -1,0 +1,79 @@
+{
+  "_readme": "AI の接続先の台帳（docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §3）。Rust（ai_servers.rs）・画面（src/aiServers.ts）・Python（texos_dryrun.py）が同じファイルを読む。servers＝カードの provider に入る種類。wire＝話し方（ollama: /api/chat、openai: /v1/chat/completions）。presets＝特定のサーバーの接続先。new_cards＝新しいカードの初期値。",
+  "servers": [
+    {
+      "name": "ollama",
+      "label": "Ollama",
+      "wire": "ollama",
+      "endpoint": "http://localhost:11434",
+      "default_model": "gemma3:latest",
+      "tip": [
+        "ローカルの Ollama（既定 {endpoint}）。ネイティブ /api/chat で話します。",
+        "未導入でも、対話カードのパネルから導入・サーバ起動・モデル取得まで TexoS が案内します。",
+        "モデル名は「gemma3:latest」のようなタグ形式。"
+      ],
+      "connect_hint": "Ollama が起動しているか確認してください",
+      "list_error": "一覧を取得できません（Ollama が起動しているか確認）"
+    },
+    {
+      "name": "lmstudio",
+      "label": "LM Studio",
+      "wire": "openai",
+      "endpoint": "http://localhost:1234/v1",
+      "tip": [
+        "LM Studio のローカルサーバ（既定 {endpoint}）。OpenAI互換APIで話します。",
+        "LM Studio でダウンロード済みのモデル（My Models）をそのまま使えます＝Ollama 側へ",
+        "取り込み直す必要はありません。LM Studio 側で「Developer」タブを開き、",
+        "Status を Running にしておくこと（手順は下の「LM Studio の準備」参照）。"
+      ],
+      "connect_hint": "LM Studio の「Developer」タブでローカルサーバを起動（Status: Running）しているか確認してください",
+      "list_error": "一覧を取得できません — LM Studio の「Developer」タブで Status を Running にしてください",
+      "setup": {
+        "title": "LM Studio の準備",
+        "lines": [
+          "① LM Studio 左のサイドバーから「Developer」タブを開く",
+          "② 左上のトグルを Status: Running に（既定ポート 1234・URLは /v1 付き）",
+          "③ Settings の「Just-in-Time model loading」をON → ここで選んだモデルが自動で読み込まれます",
+          "④ 初回のモデル読み込みは数十秒かかることがあります。下の「制限時間」は空欄（＝無制限）のままで可"
+        ]
+      }
+    },
+    {
+      "name": "openai",
+      "label": "OpenAI互換（その他）",
+      "wire": "openai",
+      "endpoint": "http://localhost:1234/v1",
+      "tip": [
+        "OpenAI互換API（POST /v1/chat/completions）を持つ任意のサーバ。",
+        "llama.cpp の server、vLLM、text-generation-webui など。",
+        "エンドポイントには /v1 まで含む URL を入れてください。",
+        "※ TexoS は認証ヘッダを送りません — APIキーが必要なサーバには接続できません。"
+      ],
+      "connect_hint": "サーバが起動しているか、エンドポイントのURL（/v1 まで含む）が正しいか確認してください",
+      "list_error": "一覧を取得できません — サーバの起動と、URLに /v1 まで含まれているか確認してください",
+      "setup": {
+        "title": "OpenAI互換サーバーの準備",
+        "lines": [
+          "① サーバ側で OpenAI互換API（POST /v1/chat/completions）を有効にする",
+          "② 上のエンドポイントに /v1 まで含むベースURLを入れる（例: http://192.168.1.10:8080/v1）",
+          "③ 「↻ 取得」でモデル一覧が引ければ接続成功です",
+          "※ 認証ヘッダは送りません — APIキーが必要なサーバには接続できません"
+        ]
+      }
+    }
+  ],
+  "presets": [
+    {
+      "name": "strata",
+      "label": "Strata",
+      "provider": "openai",
+      "endpoint": "http://127.0.0.1:8080/v1",
+      "default_model": "swift-1.5-iq2_xs"
+    }
+  ],
+  "new_cards": {
+    "ai": "ollama",
+    "construct": "strata",
+    "agent": "strata"
+  }
+}

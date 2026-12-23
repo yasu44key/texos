@@ -10,8 +10,6 @@
 
 use std::time::Duration;
 
-pub(crate) const DEFAULT_STRATA: &str = "http://127.0.0.1:8080";
-pub(crate) const DEFAULT_LMSTUDIO: &str = "http://127.0.0.1:1234";
 /// 1回の思考の上限（出力トークン）。Strata 実測 毎秒約60 → 本文で1分強＋思考。
 const MAX_TOKENS: u64 = 4000;
 
@@ -292,8 +290,8 @@ mod tests {
     fn thinker_live() {
         let conf = Conf {
             backend: "auto".into(),
-            strata: DEFAULT_STRATA.into(),
-            lmstudio: DEFAULT_LMSTUDIO.into(),
+            strata: crate::ai_servers::root_of("strata"),
+            lmstudio: crate::ai_servers::root_of("lmstudio"),
             lmstudio_model: String::new(),
             effort: "low".into(),
         };

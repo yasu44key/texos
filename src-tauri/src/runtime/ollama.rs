@@ -20,12 +20,7 @@ pub(crate) struct OllamaStatus {
 }
 
 pub(crate) fn ollama_base(endpoint: Option<&str>) -> String {
-    endpoint
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("http://localhost:11434")
-        .trim_end_matches('/')
-        .to_string()
+    crate::ai_servers::endpoint_or_default("ollama", endpoint)
 }
 
 /// Ollama 実行ファイルを探す（既定インストール先 → 環境変数PATH）。

@@ -431,8 +431,7 @@ fn describe(label: &str, memo: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// v1.12: 応答用は gemma3（Strata と GPU を分け合うと gemma4 は載らない・V1.12 計画 §3.2）。
-const DEFAULT_AI_MODEL: &str = "gemma3:latest";
-const DEFAULT_AI_ENDPOINT: &str = "http://localhost:11434";
+/// 既定のモデルと接続先は ai_servers.json。
 /// 振り分け用モデルを載せたままにする時間（反射の速さのため・稼働開始で先読みする）。
 const AI_KEEP_ALIVE: &str = "30m";
 
@@ -458,7 +457,7 @@ impl FrontAi {
     fn ollama(model: &str) -> Self {
         FrontAi {
             provider: "ollama".into(),
-            ep: DEFAULT_AI_ENDPOINT.into(),
+            ep: crate::ai_servers::endpoint_or_default("ollama", None),
             model: model.into(),
             think: "off".into(),
             temperature: 0.0,
@@ -466,7 +465,7 @@ impl FrontAi {
         }
     }
     fn is_ollama(&self) -> bool {
-        !matches!(self.provider.as_str(), "lmstudio" | "openai")
+        !flow::is_openai_compat(&self.provider)
     }
 }
 
@@ -476,14 +475,13 @@ fn ai_conf(spec: &OpSpec) -> Option<FrontAi> {
         return None;
     }
     let provider = extra_str(spec, "ai_provider").unwrap_or_else(|| "ollama".into());
-    let default_ep = if matches!(provider.as_str(), "lmstudio" | "openai") { "http://localhost:1234/v1" } else { DEFAULT_AI_ENDPOINT };
-    let ep = extra_str(spec, "ai_endpoint").unwrap_or_else(|| default_ep.into());
-    let model = extra_str(spec, "ai_model").unwrap_or_else(|| DEFAULT_AI_MODEL.into());
+    let ep = crate::ai_servers::endpoint_or_default(&provider, extra_str(spec, "ai_endpoint").as_deref());
+    let model = extra_str(spec, "ai_model").unwrap_or_else(|| crate::ai_servers::default_model().into());
     let temperature = spec.extra.get("ai_temperature").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let extra = spec.extra.get("ai_extra_params").and_then(|v| v.as_object()).cloned().unwrap_or_default();
     Some(FrontAi {
         provider,
-        ep: ep.trim_end_matches('/').to_string(),
+        ep,
         model,
         think: extra_str(spec, "ai_think").unwrap_or_else(|| "off".into()),
         temperature,
@@ -496,11 +494,11 @@ fn thinker_conf(spec: &OpSpec) -> crate::thinker::Conf {
     crate::thinker::Conf {
         backend: extra_str(spec, "think_backend").unwrap_or_else(|| "auto".into()),
         strata: extra_str(spec, "strata_endpoint")
-            .unwrap_or_else(|| crate::thinker::DEFAULT_STRATA.into())
+            .unwrap_or_else(|| crate::ai_servers::root_of("strata"))
             .trim_end_matches('/')
             .to_string(),
         lmstudio: extra_str(spec, "lmstudio_endpoint")
-            .unwrap_or_else(|| crate::thinker::DEFAULT_LMSTUDIO.into())
+            .unwrap_or_else(|| crate::ai_servers::root_of("lmstudio"))
             .trim_end_matches('/')
             .to_string(),
         lmstudio_model: extra_str(spec, "lmstudio_model").unwrap_or_default(),
@@ -2186,7 +2184,7 @@ mod tests {
             Target { id: "m".into(), label: "メモして".into(), phrases: vec!["メモして".into()], memo: None },
             Target { id: "e".into(), label: "英訳して".into(), phrases: vec!["英訳して".into()], memo: None },
         ];
-        let model = std::env::var("VOICE_LIVE_MODEL").unwrap_or_else(|_| DEFAULT_AI_MODEL.into());
+        let model = std::env::var("VOICE_LIVE_MODEL").unwrap_or_else(|_| crate::ai_servers::default_model().into());
         println!("model = {model}");
         let scripts: &[&[&str]] = &[
             &["メモして", "明日は10時に歯医者", "保険証も持っていく", "以上"],
@@ -2269,7 +2267,7 @@ mod tests {
             ("ローカルLLMとクラウドのAIの使い分けについて、利点と欠点を比べて詳しく説明して", "考える"),
             ("こんにちは、調子はどう？", "会話"),
         ];
-        let model = std::env::var("VOICE_LIVE_MODEL").unwrap_or_else(|_| DEFAULT_AI_MODEL.into());
+        let model = std::env::var("VOICE_LIVE_MODEL").unwrap_or_else(|_| crate::ai_servers::default_model().into());
         println!("model = {model}");
         let mut miss = 0;
         for (text, want) in cases {
@@ -2354,7 +2352,7 @@ print(1)
         let a = ai_conf(&s).unwrap();
         assert_eq!(
             (a.provider.as_str(), a.ep.as_str(), a.model.as_str(), a.think.as_str()),
-            ("ollama", DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, "off")
+            ("ollama", "http://localhost:11434", "gemma3:latest", "off")
         );
         let s = parse_op_spec(
             r#"{"op":"voice","ai_provider":"openai","ai_endpoint":"http://127.0.0.1:8080/v1/","ai_model":"swift","ai_temperature":0.3}"#,

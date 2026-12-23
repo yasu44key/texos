@@ -1127,7 +1127,7 @@ fn gen_client(timeout_secs: Option<u64>) -> Result<reqwest::blocking::Client, St
 /// (2) preflight で到達確認できる（LM Studio は無認証の /models が health 代わりになる）
 /// ため — 汎用 "openai" は認証付き遠隔サーバもあり得るのでどちらも安全にはできない。
 pub fn is_openai_compat(provider: &str) -> bool {
-    matches!(provider, "openai" | "lmstudio")
+    crate::ai_servers::server(provider).wire == "openai"
 }
 
 pub fn effective_ai_endpoint(spec: &FilterSpec) -> String {
@@ -1139,8 +1139,7 @@ pub fn effective_ai_endpoint(spec: &FilterSpec) -> String {
         .filter(|s| !s.is_empty());
     match (provider, explicit) {
         (_, Some(e)) => e.to_string(),
-        (p, None) if is_openai_compat(p) => "http://localhost:1234/v1".to_string(),
-        (_, None) => "http://localhost:11434".to_string(),
+        (p, None) => crate::ai_servers::server(p).endpoint.clone(),
     }
 }
 
@@ -1753,13 +1752,7 @@ fn stream_ai_chat(
     let client = gen_client(spec.timeout_secs)?;
     if is_openai_compat(provider) {
         // OpenAI準拠: SSE（"data: {...}" 行、終端は [DONE]）
-        let endpoint = spec
-            .endpoint
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("http://localhost:1234/v1")
-            .trim_end_matches('/');
+        let endpoint = crate::ai_servers::endpoint_or_default(provider, spec.endpoint.as_deref());
         let mut body = serde_json::json!({
             "model": model, "messages": messages, "stream": true,
         });
@@ -1779,7 +1772,7 @@ fn stream_ai_chat(
             .post(format!("{endpoint}/chat/completions"))
             .json(&body)
             .send()
-            .map_err(|e| ai_conn_err(provider, endpoint, &e))?;
+            .map_err(|e| ai_conn_err(provider, &endpoint, &e))?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(true);
         }
@@ -1826,13 +1819,7 @@ fn stream_ai_chat(
         }
     } else {
         // Ollama ネイティブ: NDJSON（1行=1JSON、done:true で終端）
-        let endpoint = spec
-            .endpoint
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("http://localhost:11434")
-            .trim_end_matches('/');
+        let endpoint = crate::ai_servers::endpoint_or_default(provider, spec.endpoint.as_deref());
         let mut body = serde_json::json!({
             "model": model, "messages": messages, "stream": true,
             "keep_alive": "5m", "options": ollama_options(spec),
@@ -1850,7 +1837,7 @@ fn stream_ai_chat(
             .post(format!("{endpoint}/api/chat"))
             .json(&body)
             .send()
-            .map_err(|e| ai_conn_err(provider, endpoint, &e))?;
+            .map_err(|e| ai_conn_err(provider, &endpoint, &e))?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(true);
         }
@@ -2108,14 +2095,9 @@ pub(crate) fn list_models_blocking(provider: &str, endpoint: &str) -> Result<Vec
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("HTTPクライアントの生成に失敗: {e}"))?;
-    let ep = endpoint.trim().trim_end_matches('/');
-    let (url, is_openai) = if is_openai_compat(provider) {
-        let base = if ep.is_empty() { "http://localhost:1234/v1" } else { ep };
-        (format!("{base}/models"), true)
-    } else {
-        let base = if ep.is_empty() { "http://localhost:11434" } else { ep };
-        (format!("{base}/api/tags"), false)
-    };
+    let base = crate::ai_servers::endpoint_or_default(provider, Some(endpoint));
+    let is_openai = is_openai_compat(provider);
+    let url = if is_openai { format!("{base}/models") } else { format!("{base}/api/tags") };
     let resp = client
         .get(&url)
         .send()
@@ -2153,11 +2135,7 @@ pub(crate) fn list_models_blocking(provider: &str, endpoint: &str) -> Result<Vec
 /// 出ていて、LM Studio 運用では誤誘導だった（次に押すべきボタンが違う）。
 fn ai_conn_err(provider: &str, endpoint: &str, e: &reqwest::Error) -> String {
     if e.is_connect() {
-        let hint = match provider {
-            "lmstudio" => "LM Studio の「Developer」タブでローカルサーバを起動（Status: Running）しているか確認してください",
-            p if is_openai_compat(p) => "サーバが起動しているか、エンドポイントのURL（/v1 まで含む）が正しいか確認してください",
-            _ => "Ollama が起動しているか確認してください",
-        };
+        let hint = &crate::ai_servers::server(provider).connect_hint;
         format!("{provider} に接続できません（{endpoint}）。{hint}")
     } else if e.is_timeout() {
         format!("AI応答がタイムアウトしました（{endpoint}）。制限時間を延ばすか軽いモデルを試してください")

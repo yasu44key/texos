@@ -48,6 +48,19 @@ def _load_catalog() -> list:
 
 CATALOG = {b["name"]: b for b in _load_catalog()}
 
+
+def ai_server(provider: str) -> dict:
+    """AI の接続先の台帳（src/catalog/ai_servers.json）の1件。知らない名前は先頭（Ollama）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(here, "texos_ai_servers.json"),
+              os.path.join(here, "..", "src", "catalog", "ai_servers.json")):
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                servers = json.load(f)["servers"]
+            return next((s for s in servers if s["name"] == provider), servers[0])
+    raise DryRunError("接続先の台帳（texos_ai_servers.json / src/catalog/ai_servers.json）が見つかりません")
+
+
 # run_builtin_agg で動く集約カード（試走で全入力を1回で渡すもの）。
 AGGREGATE_BUILTINS = {n for n, b in CATALOG.items() if b.get("aggregate")}
 # 試走できないカード（理由つき）。builtin でない問い合わせ・反復も builtin 名で入っている。
@@ -509,9 +522,9 @@ class DryRun:
         if not user.strip():
             raise DryRunError(f"[{self.label(cid)}] 入力テキストが空です")
         provider = spec.get("provider") or "ollama"
-        openai_like = provider in ("openai", "lmstudio")
-        endpoint = (spec.get("endpoint") or "").strip().rstrip("/") or (
-            "http://localhost:1234/v1" if openai_like else "http://localhost:11434")
+        server = ai_server(provider)
+        openai_like = server["wire"] == "openai"
+        endpoint = (spec.get("endpoint") or "").strip().rstrip("/") or server["endpoint"]
         messages = ([{"role": "system", "content": system}] if system.strip() else []) + \
                    [{"role": "user", "content": user}]
         if openai_like:

@@ -1,3 +1,4 @@
+import { AI_SERVERS, DEFAULT_MODEL, aiServer, serverTip, type Server } from "../aiServers";
 import { Icon, IconText } from "./icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -20,43 +21,7 @@ interface Props {
 // is_openai_compat）で、違うのは既定エンドポイントと案内文、到達確認の可否だけ。
 // ドキュメント戦略（ツールチップ＋エラーメッセージによる自己文書化）に従い、外部側で
 // 何を設定すべきかは全部ここに書く — 別マニュアルを読ませない。
-type Server = "ollama" | "lmstudio" | "openai";
-
-const SERVERS: { id: Server; label: string; tip: string }[] = [
-  {
-    id: "ollama",
-    label: "Ollama",
-    tip:
-      "ローカルの Ollama（既定 http://localhost:11434）。ネイティブ /api/chat で話します。\n" +
-      "未導入でも、対話カードのパネルから導入・サーバ起動・モデル取得まで TexoS が案内します。\n" +
-      "モデル名は「gemma3:latest」のようなタグ形式。",
-  },
-  {
-    id: "lmstudio",
-    label: "LM Studio",
-    tip:
-      "LM Studio のローカルサーバ（既定 http://localhost:1234/v1）。OpenAI互換APIで話します。\n" +
-      "LM Studio でダウンロード済みのモデル（My Models）をそのまま使えます＝Ollama 側へ\n" +
-      "取り込み直す必要はありません。LM Studio 側で「Developer」タブを開き、\n" +
-      "Status を Running にしておくこと（手順は下の「LM Studio の準備」参照）。",
-  },
-  {
-    id: "openai",
-    label: "OpenAI互換（その他）",
-    tip:
-      "OpenAI互換API（POST /v1/chat/completions）を持つ任意のサーバ。\n" +
-      "llama.cpp の server、vLLM、text-generation-webui など。\n" +
-      "エンドポイントには /v1 まで含む URL を入れてください。\n" +
-      "※ TexoS は認証ヘッダを送りません — APIキーが必要なサーバには接続できません。",
-  },
-];
-
-const DEFAULT_ENDPOINT: Record<Server, string> = {
-  ollama: "http://localhost:11434",
-  lmstudio: "http://localhost:1234/v1",
-  openai: "http://localhost:1234/v1",
-};
-
+// 名前・既定の URL・案内文は台帳（src/catalog/ai_servers.json）にある。
 
 // v1.8.9 モデル能力（バックエンド ai_models::ModelInfo の写し）。
 // 能力は「機能の有無」であり、精度・品質は表さない（表示でも品質を示唆しない）。
@@ -135,7 +100,7 @@ const PARAM_LIKE =
   /\b(reasoning_[a-z_]+|max_tokens|max_completion_tokens|top_p|top_k|temperature|enable_thinking|chat_template_kwargs|num_ctx|num_predict)\b"?\s*[:=]/;
 
 function parseServer(v: unknown): Server {
-  return v === "openai" || v === "lmstudio" ? v : "ollama";
+  return aiServer(v).name;
 }
 
 export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, variant = "ai" }: Props) {
@@ -167,9 +132,9 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
     if (next === provider) return;
     endpointMemo.current[provider] = endpoint;
     setProvider(next);
-    setEndpoint(endpointMemo.current[next] || DEFAULT_ENDPOINT[next]);
+    setEndpoint(endpointMemo.current[next] || aiServer(next).endpoint);
   };
-  const [model, setModel] = useState(s(K("model"), "gemma3:latest"));
+  const [model, setModel] = useState(s(K("model"), DEFAULT_MODEL));
   const [system, setSystem] = useState(s("system"));
   const [temperature, setTemperature] = useState(
     typeof base[K("temperature")] === "number" ? String(base[K("temperature")]) : ""
@@ -276,7 +241,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
 
-  const endpointPlaceholder = `空欄 = ${DEFAULT_ENDPOINT[provider]}${
+  const endpointPlaceholder = `空欄 = ${aiServer(provider).endpoint}${
     provider === "openai" ? "（/v1 まで含むURLを指定）" : ""
   }`;
 
@@ -290,7 +255,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
     if (isVoice) {
       // 音声カードは op カード: 他の設定（言い回し・しきい値など）はそのまま、ai_* だけ差し替える。
       const v: Record<string, unknown> = { ...base, ai_provider: provider };
-      v.ai_model = model.trim() || (provider === "ollama" ? "gemma3:latest" : models[0] ?? "");
+      v.ai_model = model.trim() || (aiServer(provider).default_model ?? models[0] ?? "");
       if (endpoint.trim()) v.ai_endpoint = endpoint.trim();
       else delete v.ai_endpoint;
       if (think !== "off") v.ai_think = think;
@@ -341,7 +306,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
     }
     // 空欄時の既定: Ollama は導入案内が gemma3 を入れるのでそれに合わせる。
     // 他サーバーは既定名が存在しないので、取得済み一覧の先頭を使う。
-    spec.model = model.trim() || (provider === "ollama" ? "gemma3:latest" : models[0] ?? "");
+    spec.model = model.trim() || (aiServer(provider).default_model ?? models[0] ?? "");
     if (endpoint.trim()) spec.endpoint = endpoint.trim();
     else delete spec.endpoint;
     if (system.trim()) spec.system = system;
@@ -467,16 +432,16 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
           "サーバー",
           <div>
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-              {SERVERS.map((sv) => (
+              {AI_SERVERS.map((sv) => (
                 <label
-                  key={sv.id}
-                  title={sv.tip}
+                  key={sv.name}
+                  title={serverTip(sv.name)}
                   style={{ display: "flex", alignItems: "center", gap: 5, cursor: "help" }}
                 >
                   <input
                     type="radio"
-                    checked={provider === sv.id}
-                    onChange={() => changeServer(sv.id)}
+                    checked={provider === sv.name}
+                    onChange={() => changeServer(sv.name)}
                     style={{ cursor: "pointer" }}
                   />
                   {sv.label}
@@ -496,11 +461,11 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
             value={endpoint}
             onChange={(e) => setEndpoint(e.target.value)}
             placeholder={endpointPlaceholder}
-            title={SERVERS.find((sv) => sv.id === provider)!.tip}
+            title={serverTip(provider)}
           />
         )}
 
-        {provider !== "ollama" && setupHint(provider)}
+        {setupHint(provider)}
 
         {row(
           "モデル",
@@ -510,7 +475,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                 style={{ ...inp(), flex: 1 }}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder={provider === "ollama" ? "gemma3:latest" : "例: gemma-4-e4b-it"}
+                placeholder={aiServer(provider).default_model ?? "例: gemma-4-e4b-it"}
                 title={
                   provider === "ollama"
                     ? "Ollama のモデルタグ（例: gemma3:latest / qwen2.5:3b）"
@@ -562,11 +527,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                 ? "取得中…"
                 : modelsState === "error"
                 ? // v1.7.3 サーバー別に「次に何をするか」まで言う（自己文書化の3本柱＝エラーメッセージ）
-                  provider === "lmstudio"
-                  ? "一覧を取得できません — LM Studio の「Developer」タブで Status を Running にしてください"
-                  : provider === "openai"
-                  ? "一覧を取得できません — サーバの起動と、URLに /v1 まで含まれているか確認してください"
-                  : "一覧を取得できません（Ollama が起動しているか確認）"
+                  aiServer(provider).list_error
                 : modelUnknown
                 ? `「${model.trim()}」はこのサーバーの一覧にありません — 「候補▼」から選び直してください`
                 : models.length
@@ -1013,21 +974,9 @@ function thinkHint(provider: Server, think: string, info: ModelInfo | undefined,
 
 /// v1.7.3 OpenAI互換サーバー側で何を設定すべきかの案内。ダイアログ内に常設する
 /// （ツールチップは「重ねないと読めない」ので、初回に必ず要る手順はこちらへ出す）。
-function setupHint(provider: Exclude<Server, "ollama">) {
-  const lines =
-    provider === "lmstudio"
-      ? [
-          "① LM Studio 左のサイドバーから「Developer」タブを開く",
-          "② 左上のトグルを Status: Running に（既定ポート 1234・URLは /v1 付き）",
-          "③ Settings の「Just-in-Time model loading」をON → ここで選んだモデルが自動で読み込まれます",
-          "④ 初回のモデル読み込みは数十秒かかることがあります。下の「制限時間」は空欄（＝無制限）のままで可",
-        ]
-      : [
-          "① サーバ側で OpenAI互換API（POST /v1/chat/completions）を有効にする",
-          "② 上のエンドポイントに /v1 まで含むベースURLを入れる（例: http://192.168.1.10:8080/v1）",
-          "③ 「↻ 取得」でモデル一覧が引ければ接続成功です",
-          "※ 認証ヘッダは送りません — APIキーが必要なサーバには接続できません",
-        ];
+function setupHint(provider: Server) {
+  const setup = aiServer(provider).setup;
+  if (!setup) return null;
   return (
     <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
       <div style={{ width: 92, flex: "none" }} />
@@ -1045,9 +994,9 @@ function setupHint(provider: Exclude<Server, "ollama">) {
         }}
       >
         <div style={{ color: "var(--panel-text, #d6dded)", marginBottom: 2 }}>
-          <Icon name="hint" style={{ marginRight: 4 }} />{provider === "lmstudio" ? "LM Studio の準備" : "OpenAI互換サーバーの準備"}
+          <Icon name="hint" style={{ marginRight: 4 }} />{setup.title}
         </div>
-        {lines.map((l) => (
+        {setup.lines.map((l) => (
           <div key={l}>{l}</div>
         ))}
       </div>

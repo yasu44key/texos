@@ -164,7 +164,7 @@ fn check_plan(
     // 並べる AI カードの既定モデル: card_model（無ければコンストラクタ自身のモデル）。
     let req = serde_json::json!({
         "plan": plan,
-        "model": xs(extra, "card_model").or(spec.model.as_deref()).unwrap_or("gemma3:latest"),
+        "model": xs(extra, "card_model").or(spec.model.as_deref()).unwrap_or(crate::ai_servers::default_model()),
         "provider": xs(extra, "card_provider").or(spec.provider.as_deref()).unwrap_or("ollama"),
         "endpoint": xs(extra, "card_endpoint").or(spec.endpoint.as_deref()),
         "existing": existing.iter().map(|e| serde_json::json!({ "ref": e.r, "label": e.label, "mime": e.mime })).collect::<Vec<_>>(),

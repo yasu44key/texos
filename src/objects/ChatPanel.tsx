@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL, aiServer } from "../aiServers";
 import { ToolAskBox, useToolAsk, type ToolEvent } from "./ToolAsk";
 import { Icon, IconText } from "../ui/icons";
 import { useEffect, useRef, useState, useCallback } from "react";
@@ -31,7 +32,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
   // v1.4.6 Ollama 未導入PC向けのセットアップ案内（OpenAI準拠カードはスキップ）。
   // v1.7.3 "lmstudio" も OpenAI準拠側 — ここを外すと LM Studio カードに Ollama の
   // 導入ボタンが出てしまう（案内先が違うので実害）。
-  const isOllama = !["openai", "lmstudio"].includes(provider ?? "ollama");
+  const isOllama = aiServer(provider).wire === "ollama";
   const [ollama, setOllama] = useState<"checking" | "ready" | "setup">(
     isOllama ? "checking" : "ready"
   );
@@ -106,7 +107,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
         return;
       }
       setSetupMsg("既定モデル gemma3 を取得中…（初回は数分）");
-      await invoke("ai_pull_model", { model: "gemma3:latest", endpoint: ep() });
+      await invoke("ai_pull_model", { model: DEFAULT_MODEL, endpoint: ep() });
       setSetupMsg(null);
       setSetupBusy(false);
       setOllama("ready");

@@ -478,15 +478,7 @@ fn server_key(provider: &str, endpoint: &str) -> String {
 }
 
 pub(crate) fn normalize_endpoint(provider: &str, endpoint: &str) -> String {
-    let e = endpoint.trim().trim_end_matches('/');
-    if !e.is_empty() {
-        return e.to_string();
-    }
-    if crate::flow::is_openai_compat(provider) {
-        "http://localhost:1234/v1".into()
-    } else {
-        "http://localhost:11434".into()
-    }
+    crate::ai_servers::endpoint_or_default(provider, Some(endpoint))
 }
 
 /// LM Studio のネイティブ API のベース（/v1 を落とす）。
