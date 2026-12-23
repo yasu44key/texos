@@ -1,5 +1,5 @@
 {
-  "_about": "内蔵カード（builtin）の台帳。inputs: each（既定・入力ごとに別々に実行＝ファンアウト）/ gather（全入力をまとめて1回）/ pass（素通し・何本でもファンアウトしない）。aggregate は run_builtin_agg で動くもの。docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §3。振る舞いはコード（flow.rs run_builtin・flow_run.rs execute_node）、ここは事実だけ。読む側: src-tauri/src/catalog.rs・src/catalog.ts・scripts/texos_flow.py・scripts/texos_dryrun.py。新しい内蔵カードはここに1件足し、Rust に振る舞いを書く（cargo test --lib catalog:: が食い違いを教える）。 dialog は設定画面（BuiltinFilterDialog.tsx）の項目。noTag＝出力名の札の欄を出さない。op_cards はオペレーションカード（builtin ではない）の設定画面。",
+  "_about": "内蔵カード（builtin）の台帳。inputs: each（既定・入力ごとに別々に実行＝ファンアウト）/ gather（全入力をまとめて1回）/ pass（素通し・何本でもファンアウトしない）。aggregate は run_builtin_agg で動くもの。docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §3。振る舞いはコード（flow.rs run_builtin・flow_run.rs execute_node）、ここは事実だけ。読む側: src-tauri/src/catalog.rs・src/catalog.ts・scripts/texos_flow.py・scripts/texos_dryrun.py。新しい内蔵カードはここに1件足し、Rust に振る舞いを書く（cargo test --lib catalog:: が食い違いを教える）。 dialog は設定画面（BuiltinFilterDialog.tsx）の項目。noTag＝出力名の札の欄を出さない。op_cards はオペレーションカード（builtin ではない）の設定画面。 menu はメニュー「カードを置く」の項目（section＝分類・label・hint）。並びは menuBuilder.ts、そこに並べていないものは分類の末尾に出る。 guide はコンストラクタの指南（python/construct_guide.md の「builtin の name」の節。TexoS が読み込むときに差し込む）。guide が無いカードはコンストラクタに組ませない。text の無い guide は他の行で一緒に説明済み。",
   "version": 1,
   "builtins": [
     {
@@ -28,6 +28,14 @@
             "hint": "この正規表現にマッチした行だけを残します（Rust の regex 構文）。"
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "grep（正規表現で行を抽出）..."
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_grep`（`pattern`）"
       }
     },
     {
@@ -63,6 +71,14 @@
             "hint": "マッチ部分をこの文字列に置き換えます。$1, $2 で正規表現のグループを参照できます。"
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "置換（正規表現）..."
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_replace`（`pattern`,`replacement`）"
       }
     },
     {
@@ -92,6 +108,14 @@
             "hint": "先頭からこの行数だけを残します。"
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "先頭N行（head）..."
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_head` / `text_tail`（`lines`）"
       }
     },
     {
@@ -121,6 +145,13 @@
             "hint": "末尾からこの行数だけを残します。"
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "末尾N行（tail）..."
+      },
+      "guide": {
+        "group": "テキスト"
       }
     },
     {
@@ -190,6 +221,14 @@
             ]
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "並べ替え（sort）"
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_sort`"
       }
     },
     {
@@ -236,6 +275,14 @@
             "hint": "「〜だけ」は数値のみを出力します（後段の計算・比較に使えます）。"
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "行数・単語数・文字数（wc）"
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_count`"
       }
     },
     {
@@ -285,6 +332,162 @@
             "hint": "1始まり。カンマ区切りで複数、-で範囲。出力は指定した順に並びます。"
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "列の取り出し（cut）..."
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_cut`（`delimiter`,`fields`）"
+      }
+    },
+    {
+      "name": "text_concat",
+      "title": "連結（cat）",
+      "group": "text",
+      "effect": "pure",
+      "output": {
+        "mime": "text/plain",
+        "ext": "txt"
+      },
+      "aggregate": true,
+      "mcp": {
+        "creatable": true
+      },
+      "inputs": "gather",
+      "dialog": {
+        "title": "連結（cat）",
+        "fixed": {
+          "accept_mime": "text/*"
+        },
+        "fields": [
+          {
+            "key": "separator",
+            "label": "入力の間",
+            "type": "select",
+            "default": "newline",
+            "options": [
+              {
+                "value": "newline",
+                "label": "改行で区切る（行の融合を防ぐ）"
+              },
+              {
+                "value": "none",
+                "label": "そのまま連結（純粋な cat）"
+              },
+              {
+                "value": "blank",
+                "label": "空行を挟む"
+              },
+              {
+                "value": "rule",
+                "label": "区切り線 --- を挟む（Markdown）"
+              }
+            ]
+          }
+        ],
+        "note": "接続したすべてのテキスト入力を順に連結します。順序は矢印の接続順です。"
+      },
+      "menu": {
+        "section": "text",
+        "label": "連結（cat・複数入力）",
+        "hint": "接続したすべてのテキストを矢印の接続順に連結します。区切り（改行/空行/---）は設定で。"
+      }
+    },
+    {
+      "name": "text_diff",
+      "title": "差分（diff）",
+      "group": "text",
+      "effect": "pure",
+      "output": {
+        "mime": "text/plain",
+        "ext": "diff"
+      },
+      "aggregate": true,
+      "mcp": {
+        "creatable": true
+      },
+      "inputs": "gather",
+      "dialog": {
+        "title": "差分（diff）",
+        "fixed": {
+          "accept_mime": "text/*"
+        },
+        "fields": [
+          {
+            "key": "lines",
+            "label": "前後の文脈行数",
+            "type": "number",
+            "default": 3,
+            "min": 0,
+            "hint": "unified diff（diff -u 相当）で、変更行の前後に見せる行数。"
+          }
+        ],
+        "note": "入力はちょうど2つ。接続順が 入力1=旧・入力2=新 になります。同一なら出力は空です。"
+      },
+      "menu": {
+        "section": "text",
+        "label": "差分（diff・2入力）",
+        "hint": "2つのテキストの差分を unified 形式で出します。接続順が 入力1=旧・入力2=新。"
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_diff`（入力ちょうど2本）"
+      }
+    },
+    {
+      "name": "text_paste",
+      "title": "行の横結合（paste）",
+      "group": "text",
+      "effect": "pure",
+      "output": {
+        "mime": "text/plain",
+        "ext": "txt"
+      },
+      "aggregate": true,
+      "mcp": {
+        "creatable": true
+      },
+      "inputs": "gather",
+      "dialog": {
+        "title": "行の横結合（paste）",
+        "fixed": {
+          "accept_mime": "text/*"
+        },
+        "fields": [
+          {
+            "key": "delimiter",
+            "label": "区切り",
+            "type": "select",
+            "default": "tab",
+            "options": [
+              {
+                "value": "tab",
+                "label": "タブ（TSV）"
+              },
+              {
+                "value": "comma",
+                "label": "カンマ（CSV）"
+              },
+              {
+                "value": "space",
+                "label": "空白"
+              }
+            ],
+            "hint": "その他の区切り文字は「JSONで編集」から delimiter に直接指定できます。"
+          }
+        ],
+        "note": "各入力の同じ行番号を横に並べて結合します（列の組み立て）。順序は矢印の接続順、行数が違う入力は空欄で埋めます。"
+      },
+      "menu": {
+        "section": "text",
+        "label": "行の横結合（paste・複数入力）",
+        "hint": "各入力の同じ行番号を区切り文字で横に並べます（TSV/CSV の列組み立て）。"
+      },
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_paste`"
       }
     },
     {
@@ -339,131 +542,14 @@
             "hint": "出力は常に UTF-8。nkf 相当（外部プログラム不要）。"
           }
         ]
-      }
-    },
-    {
-      "name": "text_concat",
-      "title": "連結（cat）",
-      "group": "text",
-      "effect": "pure",
-      "output": {
-        "mime": "text/plain",
-        "ext": "txt"
       },
-      "aggregate": true,
-      "mcp": {
-        "creatable": true
+      "menu": {
+        "section": "text",
+        "label": "文字コード変換（→UTF-8）"
       },
-      "inputs": "gather",
-      "dialog": {
-        "title": "連結（cat）",
-        "fixed": {
-          "accept_mime": "text/*"
-        },
-        "fields": [
-          {
-            "key": "separator",
-            "label": "入力の間",
-            "type": "select",
-            "default": "newline",
-            "options": [
-              {
-                "value": "newline",
-                "label": "改行で区切る（行の融合を防ぐ）"
-              },
-              {
-                "value": "none",
-                "label": "そのまま連結（純粋な cat）"
-              },
-              {
-                "value": "blank",
-                "label": "空行を挟む"
-              },
-              {
-                "value": "rule",
-                "label": "区切り線 --- を挟む（Markdown）"
-              }
-            ]
-          }
-        ],
-        "note": "接続したすべてのテキスト入力を順に連結します。順序は矢印の接続順です。"
-      }
-    },
-    {
-      "name": "text_diff",
-      "title": "差分（diff）",
-      "group": "text",
-      "effect": "pure",
-      "output": {
-        "mime": "text/plain",
-        "ext": "diff"
-      },
-      "aggregate": true,
-      "mcp": {
-        "creatable": true
-      },
-      "inputs": "gather",
-      "dialog": {
-        "title": "差分（diff）",
-        "fixed": {
-          "accept_mime": "text/*"
-        },
-        "fields": [
-          {
-            "key": "lines",
-            "label": "前後の文脈行数",
-            "type": "number",
-            "default": 3,
-            "min": 0,
-            "hint": "unified diff（diff -u 相当）で、変更行の前後に見せる行数。"
-          }
-        ],
-        "note": "入力はちょうど2つ。接続順が 入力1=旧・入力2=新 になります。同一なら出力は空です。"
-      }
-    },
-    {
-      "name": "text_paste",
-      "title": "行の横結合（paste）",
-      "group": "text",
-      "effect": "pure",
-      "output": {
-        "mime": "text/plain",
-        "ext": "txt"
-      },
-      "aggregate": true,
-      "mcp": {
-        "creatable": true
-      },
-      "inputs": "gather",
-      "dialog": {
-        "title": "行の横結合（paste）",
-        "fixed": {
-          "accept_mime": "text/*"
-        },
-        "fields": [
-          {
-            "key": "delimiter",
-            "label": "区切り",
-            "type": "select",
-            "default": "tab",
-            "options": [
-              {
-                "value": "tab",
-                "label": "タブ（TSV）"
-              },
-              {
-                "value": "comma",
-                "label": "カンマ（CSV）"
-              },
-              {
-                "value": "space",
-                "label": "空白"
-              }
-            ],
-            "hint": "その他の区切り文字は「JSONで編集」から delimiter に直接指定できます。"
-          }
-        ],
-        "note": "各入力の同じ行番号を横に並べて結合します（列の組み立て）。順序は矢印の接続順、行数が違う入力は空欄で埋めます。"
+      "guide": {
+        "group": "テキスト",
+        "text": "`text_convert`"
       }
     },
     {
@@ -501,6 +587,15 @@
             "hint": "出力ファイルの拡張子を明示します。空欄なら言語トークンから推定。"
           }
         ]
+      },
+      "menu": {
+        "section": "text",
+        "label": "コードブロック抽出（MD→ソース）...",
+        "hint": "Markdown のコードフェンス(```)から中身を取り出します。AI出力をコンパイラ等へ渡す前段に。"
+      },
+      "guide": {
+        "group": "Markdown",
+        "text": "`md_codeblock`（AI の答えからコードブロックを取り出す。`lang`, `output_ext`）"
       }
     },
     {
@@ -527,6 +622,14 @@
             "hint": "指定した幅に合わせ、高さはアスペクト比を保って自動。出力は PNG。"
           }
         ]
+      },
+      "menu": {
+        "section": "image",
+        "label": "画像のリサイズ（幅指定）..."
+      },
+      "guide": {
+        "group": "画像",
+        "text": "`img_resize`（`width`）"
       }
     },
     {
@@ -572,6 +675,14 @@
             ]
           }
         ]
+      },
+      "menu": {
+        "section": "image",
+        "label": "画像の形式変換..."
+      },
+      "guide": {
+        "group": "画像",
+        "text": "`img_convert`（`format`）"
       }
     },
     {
@@ -598,7 +709,11 @@
       "dryrun": {
         "unsupported": "画像生成（常駐デーモンが要る）"
       },
-      "inputs": "gather"
+      "inputs": "gather",
+      "menu": {
+        "section": "image",
+        "label": "画像生成 Text-To-Image（テキスト→画像）..."
+      }
     },
     {
       "name": "t23d",
@@ -698,6 +813,11 @@
           }
         ],
         "note": "接続した画像カード（t2i の出力など）から 3D モデル（.glb）を生成します。テクスチャ時の面数上限（face_count・既定 40000）は「JSONで編集」から。エンジン: Hunyuan3D-2（ローカル実行・商用可 / EU・英国・韓国は使用不可）。"
+      },
+      "menu": {
+        "section": "image",
+        "label": "3D生成 Image-To-3D（画像→3Dモデル）...",
+        "hint": "接続した画像から 3D モデル（.glb）を生成します。エンジンは Hunyuan3D-2 WinPortable（初回に場所を設定）。"
       }
     },
     {
@@ -788,6 +908,15 @@
           }
         ],
         "note": "文書を段落と文の切れ目で切り分けて埋め込み、索引にします。2回目からは変わった文書だけ作り直し、消えた文書は索引からも消します。出力は索引レポート（Markdown）で、これを文書検索カードにつなぐと「この索引から探す」になります。"
+      },
+      "menu": {
+        "section": "gather",
+        "label": "文書の索引（フォルダ→索引）...",
+        "hint": "フォルダの文書（md / txt / PDF / Word など・下の階層まで）や、つないだカードを切り分けて埋め込み、索引にします。変わった文書だけ作り直します。埋め込みモデルは Ollama の bge-m3 が既定（`ollama pull bge-m3`）。"
+      },
+      "guide": {
+        "group": "手元の文書（RAG）",
+        "text": "`rag_index`（フォルダの md / txt を索引にする。`index`＝索引の名前・`path`＝フォルダ・入力なしで動く）"
       }
     },
     {
@@ -863,6 +992,15 @@
           }
         ],
         "note": "問いに近い箇所を、出典（ファイル名・行）と類似度つきで Markdown 1枚にまとめます。AI カードにつなげば、手元の資料に基づいて答えさせられます（役割の付箋に「資料にないことは推測しないで」と書くと効きます）。"
+      },
+      "menu": {
+        "section": "gather",
+        "label": "文書検索（問い→近い箇所）...",
+        "hint": "問いに近い箇所を索引から上位いくつか、出典つきで取り出します。索引カードをつなぐとその索引を使います。結果を AI カードにつなげば「手元の資料に基づいて答える」流れになります。"
+      },
+      "guide": {
+        "group": "手元の文書（RAG）",
+        "text": "`rag_search`（問い → 索引から近い箇所を出典つき Markdown。**索引カードと問いの両方をつないでよい**＝ファンアウトしない）"
       }
     },
     {
@@ -873,6 +1011,11 @@
       "effect": "local_ai",
       "output": {
         "mime": null
+      },
+      "menu": {
+        "section": "ai",
+        "label": "エージェント（声で壁打ち・調べる・カードにまとめる）...",
+        "hint": "話しかけると AI がすぐ返す壁打ちの相手です。必要なら手元の資料やウェブを調べ、会話のまとめをカードにして次のフローやコンストラクタへ渡せます。"
       }
     },
     {
@@ -882,74 +1025,11 @@
       "effect": "local_ai",
       "output": {
         "mime": null
-      }
-    },
-    {
-      "name": "web_fetch",
-      "title": "Webページ取得（web_fetch）",
-      "group": "web",
-      "effect": "web",
-      "output": {
-        "mime": null,
-        "ext": "md"
       },
-      "dryrun": {
-        "unsupported": "Web取得"
-      },
-      "dialog": {
-        "title": "Webページ取得（web_fetch）",
-        "fixed": {
-          "accept_mime": "text/*"
-        },
-        "fields": [
-          {
-            "key": "url",
-            "label": "URL",
-            "type": "text",
-            "optional": true,
-            "placeholder": "https://…（テキスト/URLカードを接続するときは空欄）",
-            "hint": "このURLの本文を取得します。テキストカード（1行目=URL）またはURLカードを入力に接続したときは、そちらが優先されます。"
-          }
-        ],
-        "note": "ページの本文を抽出して Markdown 実身にします（タイトル=カード名・出典URLはメタに記録）。HTML 以外の直リンク（画像・CSV・JSON など）はそのままの形式で実身化します。URLカードを接続して実行すると取得系譜が残り、右クリック「更新を確認」が使えるようになります。取得は実行したときだけ（タイムアウト30秒・上限20MB）。"
-      }
-    },
-    {
-      "name": "web_feed",
-      "title": "フィード取得（web_feed）",
-      "group": "web",
-      "effect": "web",
-      "output": {
-        "mime": "text/markdown",
-        "ext": "md"
-      },
-      "dryrun": {
-        "unsupported": "フィード取得"
-      },
-      "dialog": {
-        "title": "フィード取得（web_feed）",
-        "fixed": {
-          "accept_mime": "text/*"
-        },
-        "fields": [
-          {
-            "key": "url",
-            "label": "フィードURL",
-            "type": "text",
-            "optional": true,
-            "placeholder": "https://…/feed.xml（テキスト/URLカードを接続するときは空欄）",
-            "hint": "RSS/Atom フィードのURL。テキストカード（1行目=URL）またはURLカードを入力に接続したときは、そちらが優先されます。"
-          },
-          {
-            "key": "limit",
-            "label": "最大件数",
-            "type": "number",
-            "default": 10,
-            "min": 0,
-            "hint": "新しい方からこの件数だけ取り込みます。0 = 全件。"
-          }
-        ],
-        "note": "フィードの記事ごとに「タイトル＋概要＋記事リンク」の Markdown 実身を作ります（1記事=1カード・記事URLはメタに記録）。再実行すると取り込み済みの記事は増やさず、新着だけをカード化します（読んで消した記事も再取り込みしません）。本文まで読みたい記事は、そのURLを web_fetch で取得してください。"
+      "menu": {
+        "section": "ai",
+        "label": "コンストラクタ（依頼からカードフローを組む）...",
+        "hint": "つないだ依頼を読み、AI がカードの設計図を書いて、配線の決まりで検査し、このプロジェクトに並べます。音声カードからリクエスト矢印でつなげば「〜するフローを構築して」と話すだけで並びます。"
       }
     },
     {
@@ -1079,6 +1159,101 @@
           }
         ],
         "note": "検索結果を「タイトル・URL・抜粋・出典」の一覧 Markdown 1枚にします（URL は1行ずつ書くので、URLカード化に繋げばリンク集、web_fetch に繋げば本文取得へ進めます）。検索エンジンは PC 内で動く SearXNG（初回に導入・検索時に自動起動）。結果が0件のときは下流を止めます（no-data）。"
+      },
+      "menu": {
+        "section": "gather",
+        "label": "Web検索（キーワード→結果一覧）...",
+        "hint": "検索語（1行=1検索語）で検索し、タイトル・URL・抜粋の一覧を Markdown 1枚にします。検索語はパラメータ欄に書くか、テキストカードや AI の出力を接続します。結果を AI カードに渡せばレポートに、URLカード化に繋げばリンク集になります。初回は検索エンジンの導入から（キャンバス右クリック → 表示・設定 → Web検索エンジンの管理）。"
+      },
+      "guide": {
+        "group": "Web",
+        "text": "`web_search`（入力テキスト＝検索語 → 結果一覧 Markdown）"
+      }
+    },
+    {
+      "name": "web_fetch",
+      "title": "Webページ取得（web_fetch）",
+      "group": "web",
+      "effect": "web",
+      "output": {
+        "mime": null,
+        "ext": "md"
+      },
+      "dryrun": {
+        "unsupported": "Web取得"
+      },
+      "dialog": {
+        "title": "Webページ取得（web_fetch）",
+        "fixed": {
+          "accept_mime": "text/*"
+        },
+        "fields": [
+          {
+            "key": "url",
+            "label": "URL",
+            "type": "text",
+            "optional": true,
+            "placeholder": "https://…（テキスト/URLカードを接続するときは空欄）",
+            "hint": "このURLの本文を取得します。テキストカード（1行目=URL）またはURLカードを入力に接続したときは、そちらが優先されます。"
+          }
+        ],
+        "note": "ページの本文を抽出して Markdown 実身にします（タイトル=カード名・出典URLはメタに記録）。HTML 以外の直リンク（画像・CSV・JSON など）はそのままの形式で実身化します。URLカードを接続して実行すると取得系譜が残り、右クリック「更新を確認」が使えるようになります。取得は実行したときだけ（タイムアウト30秒・上限20MB）。"
+      },
+      "menu": {
+        "section": "gather",
+        "label": "ページ取得（URL→Markdown実身）...",
+        "hint": "URLの本文を抽出して Markdown 実身にします（タイトル=カード名）。URLはパラメータ欄に直書きするか、URLを書いたテキストカードを接続します。画像・CSV などの直リンクはそのままの形式で取り込みます。"
+      },
+      "guide": {
+        "group": "Web",
+        "text": "`web_fetch`（入力の URL → 本文 Markdown）"
+      }
+    },
+    {
+      "name": "web_feed",
+      "title": "フィード取得（web_feed）",
+      "group": "web",
+      "effect": "web",
+      "output": {
+        "mime": "text/markdown",
+        "ext": "md"
+      },
+      "dryrun": {
+        "unsupported": "フィード取得"
+      },
+      "dialog": {
+        "title": "フィード取得（web_feed）",
+        "fixed": {
+          "accept_mime": "text/*"
+        },
+        "fields": [
+          {
+            "key": "url",
+            "label": "フィードURL",
+            "type": "text",
+            "optional": true,
+            "placeholder": "https://…/feed.xml（テキスト/URLカードを接続するときは空欄）",
+            "hint": "RSS/Atom フィードのURL。テキストカード（1行目=URL）またはURLカードを入力に接続したときは、そちらが優先されます。"
+          },
+          {
+            "key": "limit",
+            "label": "最大件数",
+            "type": "number",
+            "default": 10,
+            "min": 0,
+            "hint": "新しい方からこの件数だけ取り込みます。0 = 全件。"
+          }
+        ],
+        "note": "フィードの記事ごとに「タイトル＋概要＋記事リンク」の Markdown 実身を作ります（1記事=1カード・記事URLはメタに記録）。再実行すると取り込み済みの記事は増やさず、新着だけをカード化します（読んで消した記事も再取り込みしません）。本文まで読みたい記事は、そのURLを web_fetch で取得してください。"
+      },
+      "menu": {
+        "section": "gather",
+        "label": "フィード取得（RSS/Atom→記事カード）...",
+        "hint": "フィードの記事ごとに「タイトル＋概要＋記事リンク」の Markdown 実身を作ります（1記事=1カード）。再実行すると新着だけを取り込みます（差分取得）。本文が欲しい記事は web_fetch で。"
+      },
+      "guide": {
+        "group": "Web",
+        "text": "`web_feed`（RSS → 記事カード）"
       }
     },
     {
@@ -1125,6 +1300,15 @@
           }
         ],
         "note": "ページの見た目をそのまま PNG 実身にします（OS の Edge/Chrome をヘッドレスで使用・ブラウザは同梱しません）。web_fetch の本文 Markdown と対で「テキストと見た目」の両方を保存できます。マニュアル素材・デザイン参考・文字にならないページの保存に。取得は実行したときだけ（タイムアウト30秒）。"
+      },
+      "menu": {
+        "section": "gather",
+        "label": "ページキャプチャ（URL→PNG実身）...",
+        "hint": "ページの見た目をそのまま PNG 実身にします（OS 搭載の Edge/Chrome をヘッドレスで使用・同梱しません）。ページ取得が本文（テキスト）、こちらは見た目（画像）。"
+      },
+      "guide": {
+        "group": "Web",
+        "text": "`web_capture`（URL → PNG）"
       }
     },
     {
@@ -1189,6 +1373,15 @@
         ],
         "note": "入力テキストの中の URL（http/https）を拾って、1つにつき1枚の URL リンクカードにします。重複と、このフィルタが過去に出したリンク（削除済み含む）は増やしません。フィード取得と組み合わせると記事のリンク集が作れます（例: フィード取得 → 抽出 text_grep「^記事: 」 → URLカード化）。下流にフィルタを繋いだ場合は URL 文字列（テキスト）として流れます。",
         "noTag": true
+      },
+      "menu": {
+        "section": "gather",
+        "label": "URLカード化（テキスト→リンク）",
+        "hint": "入力テキストの中の URL を全部拾って、URL リンクカードにします（1 URL = 1カード・出したことのあるリンクは増やしません）。フィード取得と繋ぐと記事のリンク集に。1枚のリンクカードを更新し続けたいときは、フィルタから既存の URL カードへ矢印を引いてください。"
+      },
+      "guide": {
+        "group": "Web",
+        "text": "`to_url`（テキスト中の URL → URL カード）"
       }
     },
     {
@@ -1227,6 +1420,11 @@
             "hint": "失敗時矢印の枝を採用したとき、コンパイラ等のエラーテキストの代わりにこの文を下流へ送ります。"
           }
         ]
+      },
+      "menu": {
+        "section": "control",
+        "label": "セレクタ（最初の有データ枝を採用）",
+        "hint": "入力の順に見て、最初にデータを返した枝を採用します。成功枝/失敗枝の合流点（矢印の通過条件と組み合わせて使います）。"
       }
     },
     {
@@ -1267,6 +1465,11 @@
           }
         ],
         "noTag": true
+      },
+      "menu": {
+        "section": "control",
+        "label": "記録（途中を残す・素通し）",
+        "hint": "矢印の途中に置きます。データはそのまま下流へ通しながら、通った中身をファイルに書き出してカードにします（同じ名前で毎回上書き）。\nフローの途中の結果はふつう残らないので、1周流したあとに「何がどう変わったか」を読み返したいところに置いてください。"
       }
     },
     {
@@ -1324,6 +1527,11 @@
             "hint": "答えをこの名前で下流へ送ります。このカードが終端なら、この名前でファイルになります。"
           }
         ]
+      },
+      "menu": {
+        "section": "control",
+        "label": "問い合わせ（途中で人に聞く）",
+        "hint": "実行がここまで来たら、いったん人の答えを待ちます。矢印は2種類つなぎます — ふつうの矢印で「何について聞くか（材料）」を送り、付箋を「役割＝答え」の矢印で繋いでそこに答えを書きます（答えの付箋を用意していなければ、最初の実行で作られます）。書いてから、もう一度 ▶ を押してください。\n前か後ろでしか口を挟めなかったフローに、途中で判断を入れるためのカードです。"
       }
     },
     {
@@ -1410,6 +1618,11 @@
             "hint": "最後の周の結果をこの名前で下流へ送ります。このカードが終端なら、この名前でファイルになります。"
           }
         ]
+      },
+      "menu": {
+        "section": "control",
+        "label": "反復（納得するまで繰り返す）",
+        "hint": "上流のカードをもう一度たどり直します。判定 → 直して判定、のように「練り直す」流れが描けます。\n作り方: ①このカードの入力に、繰り返したい流れの出口をつなぐ ②このカードから戻したい上流のカードへ矢印を引き、その矢印を「役割＝前周の結果」にする。\n止まり方は、最大周回数（暴走止め・必須）と、出力に現れたら終わりにする語です。"
       }
     },
     {
@@ -1432,6 +1645,15 @@
         "fields": [],
         "note": "テキストを OS の音声合成で読み上げます（Windows=SAPI / macOS=say / Linux=espeak）。読み上げるだけで完結し、出力カードは作りません。",
         "noTag": true
+      },
+      "menu": {
+        "section": "media",
+        "label": "読み上げ（テキスト→声）",
+        "hint": "テキストを OS の音声合成で読み上げます（Windows=SAPI / macOS=say / Linux=espeak）。読み上げるだけで完結し、出力カードは作りません。"
+      },
+      "guide": {
+        "group": "読み上げ",
+        "text": "`speak`（入力テキストを声で読む・出力なし）"
       }
     },
     {
@@ -1455,6 +1677,11 @@
         "fields": [],
         "note": "流れてきたテキストを、話しかけたのと同じ扱いで稼働中の会話コマンド（音声カード）へ渡します。AI が会話履歴ごと受け取り、返事を読み上げ、頼まれた分岐を実行します。音声ファイル → 文字起こし → ここ、のように前段で変換すれば、マイク以外の入力も同じ脳で扱えます。渡すだけで出力カードは作りません。会話コマンドが稼働していないとエラーになります。",
         "noTag": true
+      },
+      "menu": {
+        "section": "control",
+        "label": "会話へ送る（テキストを会話コマンドへ）",
+        "hint": "フローの終端に置くと、流れてきたテキストを話しかけたのと同じ扱いで稼働中の会話コマンドへ渡します。音声ファイル→文字起こし→ここ、で録音も扱えます。"
       }
     },
     {
@@ -1485,6 +1712,11 @@
         ],
         "note": "フォルダ直下の未登録ファイルをカードとして登録します（登録済み・一時ファイルはスキップ・このカードの下に並びます）。ウォッチャのリクエスト矢印の先に置くと、新しいファイルが現れるたびに自動で取り込みます。出力カードは作りません。",
         "noTag": true
+      },
+      "menu": {
+        "section": "programs",
+        "label": "新規カードを登録（フォルダの未登録ファイル）",
+        "hint": "フォルダ直下の未登録ファイルをカードとして登録します。ウォッチャのリクエスト矢印の先に置くと、アプリの書き出しやドロップされたファイルが自動でキャンバスに現れます。"
       }
     }
   ],
@@ -1499,6 +1731,11 @@
         },
         "note": "▶を押すと、このカードから引いたリクエスト矢印（破線）の先のフィルタを実行します。複数につなげば一括発行。設定項目はありません（名前だけ変えられます）。",
         "fields": []
+      },
+      "menu": {
+        "section": "control",
+        "label": "トリガ（設置型▶・一括発行）",
+        "hint": "▶を押すと、リクエスト矢印の先につないだフィルタを実行します。複数につなげば一括発行できます。"
       }
     },
     {
@@ -1511,6 +1748,11 @@
         },
         "note": "データの入口（素通し）。外から来るフロー矢印をここに受け、中のフィルタへ流します。モジュールの差し替え可能な口です。設定項目はありません。",
         "fields": []
+      },
+      "menu": {
+        "section": "mine",
+        "label": "IN（モジュールの入口）",
+        "hint": "データの入口カード。外から来るフロー矢印をここに受け、中のフィルタへ流します（素通し）。モジュールの差し替え可能な口になります。"
       }
     },
     {
@@ -1523,6 +1765,11 @@
         },
         "note": "データの出口。▶で上流をさかのぼって実行し、結果カードが横に生まれます（何度でも押せる口）。設定項目はありません。",
         "fields": []
+      },
+      "menu": {
+        "section": "mine",
+        "label": "OUT（モジュールの出口・▶実行）",
+        "hint": "データの出口カード。▶を押すと上流をさかのぼって実行し、結果カードが横に生まれます（何度でも押せる口）。"
       }
     },
     {
@@ -1569,6 +1816,11 @@
             "hint": "ヒューズ: 累計がこの回数に達したら止まります（0=無制限。無制限は明示設定のみ）。"
           }
         ]
+      },
+      "menu": {
+        "section": "control",
+        "label": "タイマ（周期・時刻で発行）...",
+        "hint": "指定した周期（秒）または時刻（HH:MM）に、矢印の先のフィルタを自動実行します。発火間隔の下限と累計回数の上限（ヒューズ）付き。"
       }
     },
     {
@@ -1635,6 +1887,11 @@
             "hint": "ヒューズ: 累計がこの回数に達したら止まります（0=無制限。無制限は明示設定のみ）。"
           }
         ]
+      },
+      "menu": {
+        "section": "control",
+        "label": "ウォッチャ（ファイル監視で発行）...",
+        "hint": "ファイルやフォルダを監視し、作成・更新を検出したら矢印の先のフィルタを自動実行します。静穏時間（debounce）とヒューズ付き。"
       }
     },
     {
@@ -1899,7 +2156,33 @@
             "hint": "0=無制限（音声カードの既定）。"
           }
         ]
+      },
+      "menu": {
+        "section": "control",
+        "label": "音声（話しかけて発行・声で報告）...",
+        "hint": "稼働中はマイクで聞き取り、リクエスト矢印の先のカード名（言い回し）を含む発話でそのフローを実行し、完了・失敗を声で報告します。言い回しを除いた中身は書き出し先のファイル（既定 音声/発話.txt）に入ります。"
       }
+    }
+  ],
+  "guide_groups": [
+    {
+      "name": "テキスト"
+    },
+    {
+      "name": "Markdown"
+    },
+    {
+      "name": "Web"
+    },
+    {
+      "name": "手元の文書（RAG）",
+      "note": "「手元の資料に基づいて答える」は rag_index → rag_search ← 問いの付箋、rag_search → AI（役割の付箋に「資料にないことは推測しない」）"
+    },
+    {
+      "name": "画像"
+    },
+    {
+      "name": "読み上げ"
     }
   ]
 }

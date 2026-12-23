@@ -6,6 +6,7 @@ import type { MenuItem } from "./ContextMenu";
 import { parseStroke, type ShapeInfo } from "../objects/ShapeCard";
 import { SHAPE_PRESETS, presetOf, shapeGeometry } from "../shapes/presets";
 import type { NoteInfo, VirtualBodyInfo } from "../model";
+import { catalogMenu, catalogMenuSection } from "../catalog";
 import { SHAPE_COLORS, THEME_GROUPS, isTextMime, lostOf, lostRealOf, isInternalReal } from "../model";
 
 // App のハンドラ群。メニュー項目はすべてこの窓口経由で実行する。
@@ -1411,103 +1412,61 @@ export interface AutomationAddActions {
 export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddActions): MenuItem[] {
   const open = (items: MenuItem[]) => a.openSubmenu(items);
   const nested = (_parent: () => MenuItem[], items: MenuItem[]) => a.openSubmenu(items);
+  // V2.4 段階0c: 内蔵カード・オペレーションカードの項目の文言（ラベル・ヒント）は台帳
+  // （src/catalog/builtins.json の menu）から。並びはここ。台帳にあってここに並べていない
+  // カードは、その分類の末尾に出る（rest）＝新しいカードは台帳に書くだけでメニューに現れる。
+  const placed = new Set<string>();
+  const item = (name: string): MenuItem => {
+    placed.add(name);
+    const m = catalogMenu(name);
+    if (!m) return { label: `（台帳に menu がありません: ${name}）`, onClick: () => {}, disabled: true };
+    return m.hint !== undefined
+      ? { label: m.label, hint: m.hint, onClick: () => a.addFilter(name) }
+      : { label: m.label, onClick: () => a.addFilter(name) };
+  };
+  const rest = (section: string): MenuItem[] =>
+    catalogMenuSection(section).filter((n) => !placed.has(n)).map(item);
 
   // ── AI に頼む ──
   const askAi = (): MenuItem[] => [
-    {
-      label: "エージェント（声で壁打ち・調べる・カードにまとめる）...",
-      hint: "話しかけると AI がすぐ返す壁打ちの相手です。必要なら手元の資料やウェブを調べ、会話のまとめをカードにして次のフローやコンストラクタへ渡せます。",
-      onClick: () => a.addFilter("agent"),
-    },
+    item("agent"),
     { label: "AI対話（チャットパネル）...", onClick: () => a.addFilter("ai_dialog") },
     { label: "AI変換（一発・MD出力）...", onClick: () => a.addFilter("ai_chat") },
     // v1.12 ④（docs/V1.12_声の窓口と思考役計画.md §6）
-    {
-      label: "コンストラクタ（依頼からカードフローを組む）...",
-      hint:
-        "つないだ依頼を読み、AI がカードの設計図を書いて、配線の決まりで検査し、このプロジェクトに並べます。" +
-        "音声カードからリクエスト矢印でつなげば「〜するフローを構築して」と話すだけで並びます。",
-      onClick: () => a.addFilter("construct"),
-    },
+    item("construct"),
+    ...rest("ai"),
   ];
 
   // ── 調べる・集める（Web と手元の文書）──
   const gather = (): MenuItem[] => [
-    {
-      label: "Web検索（キーワード→結果一覧）...",
-      hint: "検索語（1行=1検索語）で検索し、タイトル・URL・抜粋の一覧を Markdown 1枚にします。検索語はパラメータ欄に書くか、テキストカードや AI の出力を接続します。結果を AI カードに渡せばレポートに、URLカード化に繋げばリンク集になります。初回は検索エンジンの導入から（キャンバス右クリック → 表示・設定 → Web検索エンジンの管理）。",
-      onClick: () => a.addFilter("web_search"),
-    },
-    {
-      label: "ページ取得（URL→Markdown実身）...",
-      hint: "URLの本文を抽出して Markdown 実身にします（タイトル=カード名）。URLはパラメータ欄に直書きするか、URLを書いたテキストカードを接続します。画像・CSV などの直リンクはそのままの形式で取り込みます。",
-      onClick: () => a.addFilter("web_fetch"),
-    },
-    {
-      label: "フィード取得（RSS/Atom→記事カード）...",
-      hint: "フィードの記事ごとに「タイトル＋概要＋記事リンク」の Markdown 実身を作ります（1記事=1カード）。再実行すると新着だけを取り込みます（差分取得）。本文が欲しい記事は web_fetch で。",
-      onClick: () => a.addFilter("web_feed"),
-    },
-    {
-      label: "ページキャプチャ（URL→PNG実身）...",
-      hint: "ページの見た目をそのまま PNG 実身にします（OS 搭載の Edge/Chrome をヘッドレスで使用・同梱しません）。ページ取得が本文（テキスト）、こちらは見た目（画像）。",
-      onClick: () => a.addFilter("web_capture"),
-    },
-    {
-      label: "URLカード化（テキスト→リンク）",
-      hint: "入力テキストの中の URL を全部拾って、URL リンクカードにします（1 URL = 1カード・出したことのあるリンクは増やしません）。フィード取得と繋ぐと記事のリンク集に。1枚のリンクカードを更新し続けたいときは、フィルタから既存の URL カードへ矢印を引いてください。",
-      onClick: () => a.addFilter("to_url"),
-    },
+    item("web_search"),
+    item("web_fetch"),
+    item("web_feed"),
+    item("web_capture"),
+    item("to_url"),
     DIV,
     // V1.13 P1 RAG（docs/V1.13_エージェントカード計画.md §5）
-    {
-      label: "文書の索引（フォルダ→索引）...",
-      hint:
-        "フォルダの文書（md / txt / PDF / Word など・下の階層まで）や、つないだカードを切り分けて埋め込み、索引にします。" +
-        "変わった文書だけ作り直します。埋め込みモデルは Ollama の bge-m3 が既定（`ollama pull bge-m3`）。",
-      onClick: () => a.addFilter("rag_index"),
-    },
-    {
-      label: "文書検索（問い→近い箇所）...",
-      hint:
-        "問いに近い箇所を索引から上位いくつか、出典つきで取り出します。索引カードをつなぐとその索引を使います。" +
-        "結果を AI カードにつなげば「手元の資料に基づいて答える」流れになります。",
-      onClick: () => a.addFilter("rag_search"),
-    },
+    item("rag_index"),
+    item("rag_search"),
+    ...rest("gather"),
   ];
 
   // ── 文章を加工する（抜き出す／まとめる／仕上げる）──
   const text = (): MenuItem[] => [
-    { label: "grep（正規表現で行を抽出）...", onClick: () => a.addFilter("text_grep") },
-    { label: "置換（正規表現）...", onClick: () => a.addFilter("text_replace") },
-    { label: "先頭N行（head）...", onClick: () => a.addFilter("text_head") },
-    { label: "末尾N行（tail）...", onClick: () => a.addFilter("text_tail") },
-    { label: "並べ替え（sort）", onClick: () => a.addFilter("text_sort") },
-    { label: "行数・単語数・文字数（wc）", onClick: () => a.addFilter("text_count") },
-    { label: "列の取り出し（cut）...", onClick: () => a.addFilter("text_cut") },
-    {
-      label: "コードブロック抽出（MD→ソース）...",
-      hint: "Markdown のコードフェンス(```)から中身を取り出します。AI出力をコンパイラ等へ渡す前段に。",
-      onClick: () => a.addFilter("md_codeblock"),
-    },
+    item("text_grep"),
+    item("text_replace"),
+    item("text_head"),
+    item("text_tail"),
+    item("text_sort"),
+    item("text_count"),
+    item("text_cut"),
+    item("md_codeblock"),
     DIV,
-    {
-      label: "連結（cat・複数入力）",
-      hint: "接続したすべてのテキストを矢印の接続順に連結します。区切り（改行/空行/---）は設定で。",
-      onClick: () => a.addFilter("text_concat"),
-    },
-    {
-      label: "差分（diff・2入力）",
-      hint: "2つのテキストの差分を unified 形式で出します。接続順が 入力1=旧・入力2=新。",
-      onClick: () => a.addFilter("text_diff"),
-    },
-    {
-      label: "行の横結合（paste・複数入力）",
-      hint: "各入力の同じ行番号を区切り文字で横に並べます（TSV/CSV の列組み立て）。",
-      onClick: () => a.addFilter("text_paste"),
-    },
+    item("text_concat"),
+    item("text_diff"),
+    item("text_paste"),
     DIV,
-    { label: "文字コード変換（→UTF-8）", onClick: () => a.addFilter("text_convert") },
+    item("text_convert"),
     // pfpdf: Markdown を表紙・目次つきの PDF に組版（要 Node.js・npx で取得）。
     {
       label: "PDF組版（Markdown→PDF・pfpdf）...",
@@ -1531,20 +1490,18 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
           }))
         ),
     },
+    ...rest("text"),
   ];
 
   // ── 画像・3D を作る ──
   const image = (): MenuItem[] => [
-    { label: "画像生成 Text-To-Image（テキスト→画像）...", onClick: () => a.addFilter("t2i") },
+    item("t2i"),
     // v2.0 t23d: G層2例目（Hunyuan3D-2・V2.0_t23d設計.md）。
-    {
-      label: "3D生成 Image-To-3D（画像→3Dモデル）...",
-      hint: "接続した画像から 3D モデル（.glb）を生成します。エンジンは Hunyuan3D-2 WinPortable（初回に場所を設定）。",
-      onClick: () => a.addFilter("t23d"),
-    },
+    item("t23d"),
     DIV,
-    { label: "画像のリサイズ（幅指定）...", onClick: () => a.addFilter("img_resize") },
-    { label: "画像の形式変換...", onClick: () => a.addFilter("img_convert") },
+    item("img_resize"),
+    item("img_convert"),
+    ...rest("image"),
   ];
 
   // ── 音声・動画（要 ffmpeg のものを含む）──
@@ -1571,85 +1528,33 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
     },
     { label: "Whisper用WAVに変換（16kHz mono）", onClick: () => a.addFilter("to_wav16k") },
     { label: "Whisper 文字起こし（音声→テキスト）...", onClick: () => a.addFilter("whisper") },
-    {
-      label: "読み上げ（テキスト→声）",
-      hint: "テキストを OS の音声合成で読み上げます（Windows=SAPI / macOS=say / Linux=espeak）。読み上げるだけで完結し、出力カードは作りません。",
-      onClick: () => a.addFilter("speak"),
-    },
+    item("speak"),
     DIV,
     { label: "音声を長さでクリップ...", onClick: () => a.addFilter("audio_clip") },
     { label: "音声のノーマライズ", onClick: () => a.addFilter("audio_norm") },
     { label: "動画を長さでクリップ...", onClick: () => a.addFilter("video_clip") },
+    ...rest("media"),
   ];
 
   // ── 流れを組む（途中の制御／きっかけ）──
   const control = (): MenuItem[] => [
-    {
-      label: "セレクタ（最初の有データ枝を採用）",
-      hint: "入力の順に見て、最初にデータを返した枝を採用します。成功枝/失敗枝の合流点（矢印の通過条件と組み合わせて使います）。",
-      onClick: () => a.addFilter("select"),
-    },
-    {
-      label: "記録（途中を残す・素通し）",
-      hint:
-        "矢印の途中に置きます。データはそのまま下流へ通しながら、通った中身を" +
-        "ファイルに書き出してカードにします（同じ名前で毎回上書き）。\n" +
-        "フローの途中の結果はふつう残らないので、1周流したあとに「何がどう変わったか」を" +
-        "読み返したいところに置いてください。",
-      onClick: () => a.addFilter("tap"),
-    },
-    {
-      label: "問い合わせ（途中で人に聞く）",
-      hint:
-        "実行がここまで来たら、いったん人の答えを待ちます。矢印は2種類つなぎます — " +
-        "ふつうの矢印で「何について聞くか（材料）」を送り、付箋を「役割＝答え」の矢印で" +
-        "繋いでそこに答えを書きます（答えの付箋を用意していなければ、最初の実行で" +
-        "作られます）。書いてから、もう一度 ▶ を押してください。\n" +
-        "前か後ろでしか口を挟めなかったフローに、途中で判断を入れるためのカードです。",
-      onClick: () => a.addFilter("ask"),
-    },
-    {
-      label: "反復（納得するまで繰り返す）",
-      hint:
-        "上流のカードをもう一度たどり直します。判定 → 直して判定、のように" +
-        "「練り直す」流れが描けます。\n" +
-        "作り方: ①このカードの入力に、繰り返したい流れの出口をつなぐ ②このカードから" +
-        "戻したい上流のカードへ矢印を引き、その矢印を「役割＝前周の結果」にする。\n" +
-        "止まり方は、最大周回数（暴走止め・必須）と、出力に現れたら終わりにする語です。",
-      onClick: () => a.addFilter("loop"),
-    },
+    item("select"),
+    item("tap"),
+    item("ask"),
+    item("loop"),
     DIV,
     // ── きっかけ（フローを起動するカード）──
-    {
-      label: "トリガ（設置型▶・一括発行）",
-      hint: "▶を押すと、リクエスト矢印の先につないだフィルタを実行します。複数につなげば一括発行できます。",
-      onClick: () => a.addFilter("op_trigger"),
-    },
-    {
-      label: "タイマ（周期・時刻で発行）...",
-      hint: "指定した周期（秒）または時刻（HH:MM）に、矢印の先のフィルタを自動実行します。発火間隔の下限と累計回数の上限（ヒューズ）付き。",
-      onClick: () => a.addFilter("op_timer"),
-    },
-    {
-      label: "ウォッチャ（ファイル監視で発行）...",
-      hint: "ファイルやフォルダを監視し、作成・更新を検出したら矢印の先のフィルタを自動実行します。静穏時間（debounce）とヒューズ付き。",
-      onClick: () => a.addFilter("op_watch"),
-    },
+    item("op_trigger"),
+    item("op_timer"),
+    item("op_watch"),
     {
       label: "ドロップポイント（データ入口・自動実行）",
       hint: "ファイルやカードを落とすと、つないだ下流フローを自動実行するデータ投入口です。",
       onClick: () => a.addFilter("drop_point"),
     },
-    {
-      label: "音声（話しかけて発行・声で報告）...",
-      hint: "稼働中はマイクで聞き取り、リクエスト矢印の先のカード名（言い回し）を含む発話でそのフローを実行し、完了・失敗を声で報告します。言い回しを除いた中身は書き出し先のファイル（既定 音声/発話.txt）に入ります。",
-      onClick: () => a.addFilter("op_voice"),
-    },
-    {
-      label: "会話へ送る（テキストを会話コマンドへ）",
-      hint: "フローの終端に置くと、流れてきたテキストを話しかけたのと同じ扱いで稼働中の会話コマンドへ渡します。音声ファイル→文字起こし→ここ、で録音も扱えます。",
-      onClick: () => a.addFilter("voice_send"),
-    },
+    item("op_voice"),
+    item("voice_send"),
+    ...rest("control"),
   ];
 
   // ── プログラムを動かす ──
@@ -1670,11 +1575,8 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
     { label: "アプリを起動（インストール済みから選択）...", onClick: () => a.addLauncher("installed") },
     { label: "アプリを起動（.exe を選択）...", onClick: () => a.addLauncher("program") },
     DIV,
-    {
-      label: "新規カードを登録（フォルダの未登録ファイル）",
-      hint: "フォルダ直下の未登録ファイルをカードとして登録します。ウォッチャのリクエスト矢印の先に置くと、アプリの書き出しやドロップされたファイルが自動でキャンバスに現れます。",
-      onClick: () => a.addFilter("import_new"),
-    },
+    item("import_new"),
+    ...rest("programs"),
   ];
 
   // ── 自分の部品（ライブラリ・モジュールの口）──
@@ -1733,16 +1635,9 @@ export function buildAutomationAddSub(ctx: AutomationAddCtx, a: AutomationAddAct
     // v1.5.6 WS-M M1（§9.1 手動設置）: 先に入口・出口を置いて中を組む。
     DIV,
     { label: "モジュールの口", onClick: () => {}, header: true },
-    {
-      label: "IN（モジュールの入口）",
-      hint: "データの入口カード。外から来るフロー矢印をここに受け、中のフィルタへ流します（素通し）。モジュールの差し替え可能な口になります。",
-      onClick: () => a.addFilter("op_in"),
-    },
-    {
-      label: "OUT（モジュールの出口・▶実行）",
-      hint: "データの出口カード。▶を押すと上流をさかのぼって実行し、結果カードが横に生まれます（何度でも押せる口）。",
-      onClick: () => a.addFilter("op_out"),
-    },
+    item("op_in"),
+    item("op_out"),
+    ...rest("mine"),
     ...(a.manage && (hasCards || hasModules)
       ? [
           DIV,

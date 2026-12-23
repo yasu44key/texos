@@ -54,11 +54,33 @@ pub(crate) struct Builtin {
     /// 設定画面の項目（BuiltinFilterDialog.tsx が読む。専用画面のカードには無い）。
     #[serde(default)]
     pub dialog: Option<serde_json::Value>,
+    /// コンストラクタの指南の1行分。無いカードはコンストラクタに組ませない。
+    #[serde(default)]
+    pub guide: Option<Guide>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Guide {
+    /// guide_groups の name。
+    pub group: String,
+    /// 指南に書く説明（`name`（設定キー・ひとこと））。無ければ他のカードの行で一緒に説明済み。
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GuideGroup {
+    name: String,
+    /// 分類の行の後ろに足す注意（使い方の組み合わせなど）。
+    #[serde(default)]
+    note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct Catalog {
     builtins: Vec<Builtin>,
+    #[serde(default)]
+    guide_groups: Vec<GuideGroup>,
 }
 
 fn catalog() -> &'static Catalog {
@@ -106,6 +128,36 @@ pub(crate) fn output_mime(name: &str, format: Option<&str>) -> Option<String> {
         }
         _ => b.output.mime.clone(),
     }
+}
+
+/// コンストラクタの指南（python/construct_guide.md）で、内蔵カードの一覧を差し込む印。
+pub(crate) const GUIDE_PLACEHOLDER: &str =
+    "<!-- texos:builtin-guide 台帳 src/catalog/builtins.json の guide から TexoS が差し込む（construct.rs） -->";
+
+/// 指南の「builtin の name」の節の中身（分類ごとに1行・説明は「・」でつなぐ）。
+pub(crate) fn guide_md() -> String {
+    let mut lines = Vec::new();
+    for g in &catalog().guide_groups {
+        let items: Vec<&str> = all()
+            .iter()
+            .filter_map(|b| b.guide.as_ref().filter(|x| x.group == g.name).and_then(|x| x.text.as_deref()))
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        let mut line = format!("- {}: {}", g.name, items.join("・"));
+        if let Some(n) = &g.note {
+            line.push_str("。\n  ");
+            line.push_str(n);
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+/// 指南の印を台帳から作った一覧に差し替える。
+pub(crate) fn fill_guide(guide: &str) -> String {
+    guide.replace(GUIDE_PLACEHOLDER, &guide_md())
 }
 
 /// 実行の記録での表示名（台帳に無ければ None）。
@@ -234,6 +286,40 @@ mod tests {
             }
         }
         assert!(checked > 50, "設定画面の項目を {checked} 件しか見ていません");
+    }
+
+    /// 指南: 印がちょうど1つあり、差し込んだあとに印が残らず、どのカードの説明も入っていて、
+    /// 分類の名前が guide_groups にあるか。
+    #[test]
+    fn guide_is_filled_from_catalog() {
+        let raw = include_str!("../../python/construct_guide.md");
+        assert_eq!(raw.matches(GUIDE_PLACEHOLDER).count(), 1, "construct_guide.md に差し込みの印がちょうど1つ要ります");
+        let filled = fill_guide(raw);
+        assert!(!filled.contains("texos:builtin-guide"));
+        let groups: HashSet<&str> = catalog().guide_groups.iter().map(|g| g.name.as_str()).collect();
+        let mut n = 0;
+        for b in all() {
+            let Some(g) = &b.guide else { continue };
+            assert!(groups.contains(g.group.as_str()), "{}: 指南の分類 {} が guide_groups にありません", b.name, g.group);
+            // text の無いものも、どこかの行で名前が出ていること。
+            assert!(filled.contains(&format!("`{}`", b.name)), "指南に {} が出ていません", b.name);
+            n += 1;
+        }
+        assert!(n >= 20, "指南に載せるカードが {n} 件しかありません");
+    }
+
+    /// 専用の設定画面を持つカード以外は、台帳に設定画面の項目（dialog）がある。
+    #[test]
+    fn dialog_exists_unless_own_dialog() {
+        const OWN_DIALOG: &[&str] = &["ai", "t2i", "agent", "construct"];
+        for b in all() {
+            assert_eq!(
+                b.dialog.is_some(),
+                !OWN_DIALOG.contains(&b.name.as_str()),
+                "{}: dialog の有無が違います（専用画面なら OWN_DIALOG へ）",
+                b.name
+            );
+        }
     }
 
     /// 逆向き: run_builtin が知っている名前が台帳にあるか。

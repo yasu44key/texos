@@ -20,7 +20,13 @@ const PLAN_PY: &str = include_str!("../../python/texos_plan.py");
 const FLOW_PY: &str = include_str!("../../scripts/texos_flow.py");
 /// AI に渡す構築の要点（規約全文は約 15k トークン＝ローカルモデルでは真ん中が薄れる。
 /// 細かい違反は validate() が弾いて返す分担・計画 §6.3）。
-const GUIDE: &str = include_str!("../../python/construct_guide.md");
+const GUIDE_RAW: &str = include_str!("../../python/construct_guide.md");
+
+/// コンストラクタの指南。内蔵カードの一覧は台帳から差し込む（V2.4 段階0c・catalog::fill_guide）。
+fn guide() -> &'static str {
+    static G: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    G.get_or_init(|| crate::catalog::fill_guide(GUIDE_RAW))
+}
 
 const DEFAULT_RETRIES: u64 = 3;
 /// 1枚ずつ置く間（画面にパラパラと出す）。
@@ -478,7 +484,7 @@ pub(crate) fn build_request(
     let app_data = state.app_data.clone();
     let existing = existing_files(p);
     let retries = extra.get("max_retries").and_then(|v| v.as_u64()).unwrap_or(DEFAULT_RETRIES).clamp(1, 6);
-    let mut system = GUIDE.to_string();
+    let mut system = guide().to_string();
     // 追加の作法: 設定画面の欄（spec.system）と役割の付箋（role:"system"）。両方あれば両方足す。
     if let Some(r) = spec.system.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         system.push_str("\n\n## 追加の作法（カードの設定）\n\n");
@@ -654,7 +660,7 @@ mod tests {
             })
             .collect();
         let mut messages = vec![
-            serde_json::json!({ "role": "system", "content": GUIDE }),
+            serde_json::json!({ "role": "system", "content": guide() }),
             serde_json::json!({ "role": "user", "content": user_message(&req, &existing) }),
         ];
         let cancel = std::sync::atomic::AtomicBool::new(false);

@@ -19,12 +19,21 @@ export interface CatalogBuiltin {
   dryrun?: { unsupported?: string };
   /** 設定画面の項目（BuiltinFilterDialog.tsx の BuiltinSchema の形）。専用画面のカードには無い。 */
   dialog?: unknown;
+  menu?: CatalogMenu;
+}
+
+/** メニュー「カードを置く」の項目。section は分類（ai / gather / text / image / media / control / programs / mine）。 */
+export interface CatalogMenu {
+  section: string;
+  label: string;
+  hint?: string;
 }
 
 /** オペレーションカード（builtin ではない）の設定画面。 */
 export interface CatalogOpCard {
   name: string;
   dialog: unknown;
+  menu?: CatalogMenu;
 }
 
 const CAT = raw as unknown as { builtins: CatalogBuiltin[]; op_cards: CatalogOpCard[] };
@@ -46,4 +55,18 @@ export function builtinOutputMime(name: string | undefined | null, format?: unkn
     return f === "jpg" || f === "jpeg" ? "image/jpeg" : `image/${f}`;
   }
   return b.output.mime ?? null;
+}
+
+/** メニューの項目（内蔵カードとオペレーションカード）。 */
+const MENU = new Map<string, CatalogMenu>(
+  [...CATALOG, ...OP_CARDS].filter((b) => b.menu).map((b) => [b.name, b.menu!]),
+);
+
+export function catalogMenu(name: string): CatalogMenu | undefined {
+  return MENU.get(name);
+}
+
+/** その分類に属するカードの名前（台帳の順）。 */
+export function catalogMenuSection(section: string): string[] {
+  return [...MENU].filter(([, m]) => m.section === section).map(([n]) => n);
 }
