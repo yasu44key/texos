@@ -337,7 +337,7 @@
           },
           "settings": {
             "type": "object",
-            "description": "AI 変換カードの設定。model は必須（list_ai_models で実機のモデルを確認して指定。マニュアル等のモデル名を写さない）。キー: model, provider(ollama|lmstudio|openai・既定 ollama), endpoint, system(役割の文), temperature, prefix(終端にしたときの出力名), seq, think(off|on|low|medium|high), num_ctx, gpu(auto|max|cpu), send_reasoning, note。update_card では null でキー削除。 / 内蔵カードの設定。キー: pattern, replacement, lines, order, compare, unique, delimiter, fields, encoding, separator(text_concat: newline|none|blank|rule), lang(md_codeblock), prefix, seq, output_ext, accept_mime, note。update_card では null でキー削除。"
+            "description": "AI 変換カードの設定。model は必須（list_ai_models で実機のモデルを確認して指定。マニュアル等のモデル名を写さない）。キー: model, provider(ollama|lmstudio|openai・既定 ollama), endpoint, system(役割の文), temperature, prefix(終端にしたときの出力名), seq, think(off|on|low|medium|high), num_ctx, gpu(auto|max|cpu), send_reasoning, note。update_card では null でキー削除。 / 内蔵カードの設定。キー: pattern, replacement, lines, order(asc|desc), compare(text|number), unique(remove=重複行を除く|keep=重複行も残す・既定), delimiter(tab|comma|space), fields, encoding, separator(text_concat: newline|none|blank|rule), lang(md_codeblock), prefix, seq, output_ext, accept_mime, note。update_card では null でキー削除。"
           },
           "request_id": {
             "type": "string",

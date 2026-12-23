@@ -13,6 +13,7 @@ Claude Code と同じ経路（stdio で texos_mcp.py を起動）で一連の操
   3（画面反映は目視／スクリーンショット）  4 モデルを実機から選ぶ  5 実行→ジョブ完了
   6 出力本文を取得して期待語を確認  7 付箋を書き換えて再実行
   8 異常系: プロジェクト不一致・不正 ID・不正設定・実行失敗・キャンセル・冪等再送
+  9 --simple（小さいモデル向け）: 引数を隠しても変更・実行ができ、結果まで返る
 """
 from __future__ import annotations
 
@@ -28,9 +29,9 @@ HERE = Path(__file__).resolve().parent
 
 
 class Mcp:
-    def __init__(self) -> None:
+    def __init__(self, *extra: str) -> None:
         self.p = subprocess.Popen(
-            [sys.executable, str(HERE / "texos_mcp.py")],
+            [sys.executable, str(HERE / "texos_mcp.py"), *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr,
             encoding="utf-8", bufsize=1)
         self.n = 0
@@ -51,7 +52,7 @@ class Mcp:
 
     def tool(self, _tool: str, **args) -> tuple[bool, dict]:
         r = self.rpc("tools/call", {"name": _tool, "arguments": args})
-        return (not r["isError"]), r["structuredContent"]
+        return (not r["isError"]), r.get("structuredContent") or json.loads(r["content"][0]["text"])
 
     def ok(self, _tool: str, **args) -> dict:
         good, v = self.tool(_tool, **args)
@@ -239,6 +240,22 @@ def main() -> int:
               f"total={lc['total']}")
     finally:
         m.close()
+
+    s = Mcp("--simple")
+    try:
+        defs = s.rpc("tools/list", {})["tools"]
+        hidden = [k for t in defs for k in ("project", "request_id", "wait_seconds") if k in t["inputSchema"]["properties"]]
+        check("simple: 隠した引数が定義に無い", not hidden and len(defs) < 22, f"{len(defs)} 個")
+        n = s.ok("create_note", text="simple の検査", x=80, y=900)
+        o = s.ok("create_card", type="out", x=400, y=900, settings={"prefix": "MCP検証_simple"})
+        s.ok("connect", from_id=n["card_id"], to_id=o["card_id"])
+        r = s.ok("run_card", card_id=o["card_id"])
+        check("simple: run_card が結果まで返す", r["status"] == "succeeded" and bool(r["output_cards"]), r["status"])
+        t = s.ok("read_card_text", card_id=r["output_cards"][0]["card_id"])
+        check("simple: 出力を読める", "simple の検査" in t["text"])
+        s.err("get_shape", "unknown_tool", shape_id="x")
+    finally:
+        s.close()
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} passed")

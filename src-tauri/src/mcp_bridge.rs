@@ -1380,6 +1380,29 @@ fn merge_settings(spec: &mut Map<String, Value>, settings: &Value, allowed: &[&s
     Ok(())
 }
 
+/// 知らない値を黙って無視してしまう設定（動いたように見えて効いていない）。設定画面の選択肢に無い値を断る。
+/// delimiter・encoding は選択肢に無い値も使えるので含めない。
+const STRICT_KEYS: &[&str] = &["order", "compare", "unique", "separator"];
+
+fn validate_builtin(spec: &Map<String, Value>, settings: &Value) -> Result<(), McpErr> {
+    let fields = spec
+        .get("builtin")
+        .and_then(Value::as_str)
+        .and_then(crate::catalog::get)
+        .and_then(|b| b.dialog.as_ref())
+        .and_then(|d| d["fields"].as_array());
+    for f in fields.into_iter().flatten() {
+        let key = f["key"].as_str().unwrap_or_default();
+        let Some(v) = settings.get(key).filter(|v| !v.is_null() && STRICT_KEYS.contains(&key)) else { continue };
+        let ok: Vec<&str> = f["options"].as_array().into_iter().flatten().filter_map(|o| o["value"].as_str()).collect();
+        if !ok.iter().any(|o| v.as_str() == Some(*o)) {
+            return Err(McpErr::new("invalid_spec", &format!("{key} は {} のいずれかです", ok.join(" / ")))
+                .with(json!({ "key": key, "value": v, "allowed": ok })));
+        }
+    }
+    Ok(())
+}
+
 fn validate_ai(spec: &Map<String, Value>) -> Result<(), McpErr> {
     let model = spec.get("model").and_then(Value::as_str).unwrap_or("").trim();
     if model.is_empty() {
@@ -1439,6 +1462,7 @@ fn create_card(b: &Bridge, params: &Value) -> R {
                 spec.insert("output_ext".into(), json!("md"));
             }
             merge_settings(&mut spec, &settings, BUILTIN_KEYS)?;
+            validate_builtin(&spec, &settings)?;
             let label = label_in.unwrap_or_else(|| name.to_string());
             if name == "tap" && !spec.contains_key("prefix") {
                 spec.insert("prefix".into(), json!(label.clone()));
@@ -1507,6 +1531,8 @@ fn update_card(b: &Bridge, params: &Value) -> R {
         merge_settings(&mut spec, settings, allowed)?;
         if ty == "ai" {
             validate_ai(&spec)?;
+        } else {
+            validate_builtin(&spec, settings)?;
         }
         update_filter_in(p, id, &Value::Object(spec.clone()).to_string())
             .map_err(|e| McpErr::from_internal("invalid_spec", e))?;
@@ -2010,6 +2036,20 @@ mod tests {
         merge_settings(&mut spec, &json!({ "prefix": null, "lines": 3 }), BUILTIN_KEYS).ok().unwrap();
         assert!(!spec.contains_key("prefix"));
         assert_eq!(spec["lines"], 3);
+    }
+
+    #[test]
+    fn builtin_values_that_would_be_ignored_are_refused() {
+        let spec = |n: &str| json!({ "builtin": n }).as_object().unwrap().clone();
+        for bad in [json!(true), json!("true")] {
+            let e = validate_builtin(&spec("text_sort"), &json!({ "unique": bad })).err().unwrap();
+            assert!(e.message.contains("keep / remove"), "{}", e.message);
+        }
+        for ok in [json!({ "unique": "remove", "order": "desc" }), json!({ "unique": null }), json!({}), json!(null)] {
+            assert!(validate_builtin(&spec("text_sort"), &ok).is_ok());
+        }
+        assert!(validate_builtin(&spec("text_concat"), &json!({ "separator": "---" })).is_err());
+        assert!(validate_builtin(&spec("text_cut"), &json!({ "delimiter": ";" })).is_ok(), "任意の文字も使える");
     }
 
     #[test]

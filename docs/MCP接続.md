@@ -89,6 +89,36 @@ claude mcp add texos --scope user -e PYTHONUTF8=1 -- python C:\Users\yoshi\dev\t
 
 ---
 
+### LM Studio の設定例（2026-12-23・V2.4 段階3）
+
+LM Studio のモデルから TexoS を操作する。`%USERPROFILE%\.lmstudio\mcp.json` の `mcpServers` に1件足す
+（画面からも mcp.json の編集を開ける。場所は LM Studio の版で変わる）:
+
+```json
+"texos": {
+  "command": "C:\\Users\\yoshi\\AppData\\Local\\Programs\\Python\\Python310\\python.exe",
+  "args": ["C:\\Users\\yoshi\\dev\\texos\\scripts\\texos_mcp.py", "--simple"]
+}
+```
+
+1. TexoS を起動してプロジェクトを開き、「AIエージェント接続（MCP）を受け付ける」をオンにする（§2）。
+2. LM Studio のチャットで、道具の一覧の `mcp/texos` をオンにする。**ほかの MCP はオフにする**（定義だけで文脈を使うため）。
+3. 道具を使えるモデルを選び、文脈の長さ（Context Length）は **16384 以上**にする。
+4. 「TexoS のカードを一覧して」と頼む。道具を使う前に LM Studio が確認を出す。
+   `run_card` は上流の外部プログラムも動かすので、「いつも許可」にはしない。
+
+**`--simple`**（小さいモデル向け）: よく使う 13 個に絞り、`project`・`request_id`・`wait_seconds` を隠して自動で補い、
+`run_card` は最大 50 秒待って結果まで返す。定義は約 5,000 → 2,700 トークン。書き込みの相手は「最後に読んだプロジェクト」で、
+途中で人が別のプロジェクトへ切り替えたら `project_mismatch` で止まり、読み直すまで書けない。
+ほかに `--level read|write|all`（見るだけ／直すまで／実行も）、`--tools list_cards,create_note`（名前で絞る）。
+引数を付けなければ、今までどおり全部の道具をそのまま出す（Claude Code はこちら）。
+
+**LM Studio の API から使うとき**（`/api/v1/chat` の `integrations: ["mcp/texos"]`）は、LM Studio のサーバー設定で
+「Allow calling servers from mcp.json」をオンにする。オフだと `Permission denied to use plugin` で断られる。
+
+**Ollama** には MCP を使う機能が無い。TexoS の AI カードで Ollama のモデルを選び、スキルカード（道具の出どころ＝TexoS 自身）を
+つなげば、同じことができる。
+
 ## 3. ツール一覧
 
 共通の約束:
