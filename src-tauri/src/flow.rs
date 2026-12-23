@@ -589,9 +589,24 @@ pub fn parse_spec(json: &str) -> Result<FilterSpec, String> {
     serde_json::from_str(json).map_err(|e| format!("フィルタ定義(JSON)が不正です: {e}"))
 }
 
+/// 接続先の URL に秘密を書いていないか（音声などの op カードも保存の前に通す）。
+pub(crate) fn check_endpoints(json: &str) -> Result<(), String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    // ComfyUI の endpoint は AI の接続先ではない。
+    if v["backend"].as_str().map(str::trim) == Some("comfyui") {
+        return Ok(());
+    }
+    for (_, url) in v.as_object().into_iter().flatten().filter(|(k, _)| k.ends_with("endpoint")) {
+        crate::ai_http::check_secret(url.as_str().unwrap_or(""))?;
+    }
+    Ok(())
+}
+
 /// カードへ保存する前の検査（読み込みでは行わない＝古いカードが開けなくなるのを防ぐ）。
 pub(crate) fn check_before_save(json: &str) -> Result<(), String> {
-    match parse_spec(json)?.mcp_server {
+    let spec = parse_spec(json)?;
+    check_endpoints(json)?;
+    match spec.mcp_server {
         Some(s) => s.check(),
         None => Ok(()),
     }
@@ -1131,16 +1146,7 @@ pub fn is_openai_compat(provider: &str) -> bool {
 }
 
 pub fn effective_ai_endpoint(spec: &FilterSpec) -> String {
-    let provider = spec.provider.as_deref().unwrap_or("ollama");
-    let explicit = spec
-        .endpoint
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    match (provider, explicit) {
-        (_, Some(e)) => e.to_string(),
-        (p, None) => crate::ai_servers::server(p).endpoint.clone(),
-    }
+    crate::ai_servers::endpoint_or_default(spec.provider.as_deref().unwrap_or("ollama"), spec.endpoint.as_deref())
 }
 
 /// v1.5.2 WS-C: 録音ジェネレータの CMD から dshow の音声デバイス名を抜き出す
@@ -1255,7 +1261,7 @@ fn prepare_ai_run(
     }
     let rec = AiRunRecord {
         provider: provider.to_string(),
-        endpoint: normalize_endpoint(provider, &endpoint),
+        endpoint: crate::ai_http::shown(&normalize_endpoint(provider, &endpoint)),
         model: model.to_string(),
         digest: info.as_ref().map(|i| i.digest.clone()).filter(|d| !d.is_empty()),
         capabilities: info.as_ref().map(|i| i.capabilities),
@@ -1288,9 +1294,10 @@ fn api_error_text(status: reqwest::StatusCode, body: &str) -> String {
             .map(String::from)
     });
     match msg {
-        Some(m) => format!("AI APIエラー ({status}): {m}"),
+        Some(m) => format!("AI APIエラー ({status}): {}", crate::ai_http::mask(&m)),
         None if !body.trim().is_empty() => {
-            let head: String = body.trim().chars().take(300).collect();
+            // 切ってから伏せると、途中で切れた鍵が残ることがある。
+            let head: String = crate::ai_http::mask(body.trim()).chars().take(300).collect();
             format!("AI APIエラー ({status}): {head}")
         }
         None => format!("AI APIエラー ({status})"),
@@ -1749,7 +1756,9 @@ fn stream_ai_chat(
     use std::io::BufRead;
     use std::sync::atomic::Ordering;
     // ストリーミングは長時間。生成系共通契約（未指定/0 = 無制限・cancel で停止）。
-    let client = gen_client(spec.timeout_secs)?;
+    let client = crate::ai_http::Http::new(|b| {
+        b.connect_timeout(std::time::Duration::from_secs(GEN_CONNECT_TIMEOUT_SECS)).timeout(gen_timeout(spec.timeout_secs))
+    })?;
     if is_openai_compat(provider) {
         // OpenAI準拠: SSE（"data: {...}" 行、終端は [DONE]）
         let endpoint = crate::ai_servers::endpoint_or_default(provider, spec.endpoint.as_deref());
@@ -1769,9 +1778,7 @@ fn stream_ai_chat(
         }
         apply_extra_params(&mut body, spec)?;
         let resp = client
-            .post(format!("{endpoint}/chat/completions"))
-            .json(&body)
-            .send()
+            .post(&endpoint, "/chat/completions", &body)
             .map_err(|e| ai_conn_err(provider, &endpoint, &e))?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(true);
@@ -1834,9 +1841,7 @@ fn stream_ai_chat(
         }
         apply_extra_params(&mut body, spec)?;
         let resp = client
-            .post(format!("{endpoint}/api/chat"))
-            .json(&body)
-            .send()
+            .post(&endpoint, "/api/chat", &body)
             .map_err(|e| ai_conn_err(provider, &endpoint, &e))?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(true);
@@ -2091,17 +2096,13 @@ pub fn list_models(provider: &str, endpoint: &str) -> Result<Vec<String>, String
 }
 
 pub(crate) fn list_models_blocking(provider: &str, endpoint: &str) -> Result<Vec<String>, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("HTTPクライアントの生成に失敗: {e}"))?;
+    let client = crate::ai_http::Http::new(|b| b.timeout(std::time::Duration::from_secs(10)))?;
     let base = crate::ai_servers::endpoint_or_default(provider, Some(endpoint));
     let is_openai = is_openai_compat(provider);
-    let url = if is_openai { format!("{base}/models") } else { format!("{base}/api/tags") };
+    let path = if is_openai { "/models" } else { "/api/tags" };
     let resp = client
-        .get(&url)
-        .send()
-        .map_err(|e| ai_conn_err(provider, &url, &e))?;
+        .get(&base, path)
+        .map_err(|e| ai_conn_err(provider, &format!("{base}{path}"), &e))?;
     if !resp.status().is_success() {
         return Err(format!("モデル一覧の取得に失敗 ({})", resp.status()));
     }
@@ -2133,8 +2134,10 @@ pub(crate) fn list_models_blocking(provider: &str, endpoint: &str) -> Result<Vec
 /// AI接続失敗を日本語で分かりやすく（サーバ未起動が最頻なので最優先で案内）。
 /// v1.7.3: 案内文を provider 別に — 従来は provider に関わらず「Ollama が起動しているか」と
 /// 出ていて、LM Studio 運用では誤誘導だった（次に押すべきボタンが違う）。
-fn ai_conn_err(provider: &str, endpoint: &str, e: &reqwest::Error) -> String {
-    if e.is_connect() {
+fn ai_conn_err(provider: &str, endpoint: &str, e: &crate::ai_http::SendErr) -> String {
+    if let crate::ai_http::SendErr::Refused(why) = e {
+        why.clone()
+    } else if e.is_connect() {
         let hint = &crate::ai_servers::server(provider).connect_hint;
         format!("{provider} に接続できません（{endpoint}）。{hint}")
     } else if e.is_timeout() {
@@ -2600,9 +2603,10 @@ mod tests {
     #[test]
     #[ignore = "ライブOllamaが必要"]
     fn ai_live_ollama_roundtrip() {
-        let s = spec(
-            r#"{"builtin":"ai","provider":"ollama","model":"qwen2.5:3b","system":"地名だけを一語で答えよ。"}"#,
-        );
+        let model = std::env::var("TEXOS_TEST_MODEL").unwrap_or("qwen2.5:3b".into());
+        let s = spec(&format!(
+            r#"{{"builtin":"ai","provider":"ollama","model":"{model}","system":"地名だけを一語で答えよ。"}}"#
+        ));
         let (out, ext, mime) = run_ai(&s, "日本の首都は？".as_bytes()).unwrap();
         let text = String::from_utf8(out).unwrap();
         // run_ai の契約は「非空のMDを返す」こと。回答内容の正確さはモデル依存なので問わない。
@@ -2711,7 +2715,8 @@ mod tests {
     #[ignore = "ライブOllamaが必要"]
     fn ai_chat_stream_live() {
         use std::sync::atomic::AtomicBool;
-        let s = spec(r#"{"builtin":"ai","provider":"ollama","model":"qwen2.5:3b"}"#);
+        let model = std::env::var("TEXOS_TEST_MODEL").unwrap_or("qwen2.5:3b".into());
+        let s = spec(&format!(r#"{{"builtin":"ai","provider":"ollama","model":"{model}"}}"#));
         let msgs = vec![serde_json::json!({"role":"user","content":"1から5まで数えてください。"})];
         let cancel = AtomicBool::new(false);
         let mut tokens = 0usize;
@@ -2898,6 +2903,19 @@ mod tests {
         let (o, r) = run(r#","think":"high","send_reasoning":true,"extra_params":{"reasoning_budget_tokens":64}"#);
         assert!(o.is_ok(), "{o:?}");
         assert!(r.sent.extra.is_some());
+    }
+
+    #[test]
+    fn save_refuses_secrets_in_urls() {
+        for k in ["endpoint", "ai_endpoint", "strata_endpoint", "card_endpoint"] {
+            let j = |u: &str| format!(r#"{{"builtin":"ai","{k}":"{u}"}}"#);
+            assert!(check_before_save(&j("http://me:pw@h/v1")).is_err(), "{k}");
+            assert!(check_before_save(&j("https://h/v1?key=pw")).is_err(), "{k}");
+            assert!(check_before_save(&j("http://h:1/v1")).is_ok(), "{k}");
+        }
+        // 音声などの op カードの保存も同じ検査を通る。ComfyUI は対象外。
+        assert!(check_endpoints(r#"{"op":"voice","ai_endpoint":"https://h/v1?api_key=pw"}"#).is_err());
+        assert!(check_before_save(r#"{"builtin":"t2i","backend":"comfyui","endpoint":"http://me:pw@h:8188"}"#).is_ok());
     }
 
     #[test]

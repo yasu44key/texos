@@ -26,6 +26,7 @@
 //   - キャッシュのキーに endpoint を足した（ローカルと遠隔の Ollama を併用したとき、
 //     「一覧に無いモデルを消す」処理が他方のキャッシュを消さないように）
 // ============================================================================
+use crate::ai_http::Http;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -490,11 +491,8 @@ fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("HTTPクライアントの生成に失敗: {e}"))
+fn client() -> Result<Http, String> {
+    Http::new(|b| b.timeout(std::time::Duration::from_secs(15)))
 }
 
 // ---------------------------------------------------------------------------
@@ -502,10 +500,9 @@ fn client() -> Result<reqwest::blocking::Client, String> {
 // ---------------------------------------------------------------------------
 
 /// /api/tags → (name, digest) の並び。
-fn ollama_tags(c: &reqwest::blocking::Client, ep: &str) -> Result<Vec<(String, String)>, String> {
+fn ollama_tags(c: &Http, ep: &str) -> Result<Vec<(String, String)>, String> {
     let resp = c
-        .get(format!("{ep}/api/tags"))
-        .send()
+        .get(ep, "/api/tags")
         .map_err(|e| format!("Ollama に接続できません（{ep}）: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("モデル一覧の取得に失敗 ({})", resp.status()));
@@ -523,8 +520,8 @@ fn ollama_tags(c: &reqwest::blocking::Client, ep: &str) -> Result<Vec<(String, S
         .unwrap_or_default())
 }
 
-fn ollama_version(c: &reqwest::blocking::Client, ep: &str) -> Option<String> {
-    let v: serde_json::Value = c.get(format!("{ep}/api/version")).send().ok()?.json().ok()?;
+fn ollama_version(c: &Http, ep: &str) -> Option<String> {
+    let v: serde_json::Value = c.get(ep, "/api/version").ok()?.json().ok()?;
     v["version"].as_str().map(String::from)
 }
 
@@ -564,12 +561,10 @@ pub(crate) fn ollama_info_from_show(ep: &str, name: &str, digest: &str, v: &serd
 /// /api/show を呼んだ回数（差分取得の検証用）。
 static SHOW_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn ollama_show(c: &reqwest::blocking::Client, ep: &str, name: &str, digest: &str) -> Result<ModelInfo, String> {
+fn ollama_show(c: &Http, ep: &str, name: &str, digest: &str) -> Result<ModelInfo, String> {
     SHOW_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let resp = c
-        .post(format!("{ep}/api/show"))
-        .json(&serde_json::json!({ "model": name }))
-        .send()
+        .post(ep, "/api/show", &serde_json::json!({ "model": name }))
         .map_err(|e| format!("/api/show に失敗: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("/api/show に失敗 ({})", resp.status()));
@@ -726,8 +721,7 @@ fn lmstudio_entries(ep: &str) -> Result<Vec<serde_json::Value>, String> {
     let c = client()?;
     let base = lmstudio_base(ep);
     let resp = c
-        .get(format!("{base}/api/v1/models"))
-        .send()
+        .get(&base, "/api/v1/models")
         .map_err(|e| format!("LM Studio に接続できません（{base}）: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("LM Studio のモデル一覧（/api/v1/models）を取得できません ({})", resp.status()));

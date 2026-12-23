@@ -69,16 +69,12 @@ pub(crate) struct Status {
     pub queued: u64,
 }
 
-fn client(timeout: Duration) -> Option<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(timeout)
-        .build()
-        .ok()
+fn client(timeout: Duration) -> Option<crate::ai_http::Http> {
+    crate::ai_http::Http::new(|b| b.connect_timeout(Duration::from_secs(2)).timeout(timeout)).ok()
 }
 
-fn get_json(url: &str) -> Option<serde_json::Value> {
-    let r = client(Duration::from_secs(4))?.get(url).send().ok()?;
+fn get_json(ep: &str, path: &str) -> Option<serde_json::Value> {
+    let r = client(Duration::from_secs(4))?.get(ep, path).ok()?;
     if !r.status().is_success() {
         return None;
     }
@@ -87,7 +83,7 @@ fn get_json(url: &str) -> Option<serde_json::Value> {
 
 /// Strata: /health が loaded ならそのモデル名。
 fn probe_strata(ep: &str) -> Option<Head> {
-    let v = get_json(&format!("{ep}/health"))?;
+    let v = get_json(ep, "/health")?;
     if v.get("loaded").and_then(|b| b.as_bool()) != Some(true) {
         return None;
     }
@@ -112,7 +108,7 @@ pub(crate) fn pick_lmstudio_model(models: &serde_json::Value, want: &str) -> Opt
 }
 
 fn probe_lmstudio(ep: &str, want: &str) -> Result<Head, String> {
-    let v = get_json(&format!("{ep}/api/v0/models")).ok_or("LM Studio のサーバーが止まっています")?;
+    let v = get_json(ep, "/api/v0/models").ok_or("LM Studio のサーバーが止まっています")?;
     match pick_lmstudio_model(&v, want) {
         Some(model) => Ok(Head::LmStudio { ep: ep.to_string(), model }),
         None if want.is_empty() => Err("LM Studio にモデルが読み込まれていません".into()),
@@ -144,7 +140,7 @@ pub(crate) fn pick(conf: &Conf) -> Result<Head, String> {
 pub(crate) fn status(conf: &Conf) -> Status {
     match pick(conf) {
         Ok(Head::Strata { ep, .. }) => {
-            let live = get_json(&format!("{ep}/metrics")).and_then(|v| v.get("live").cloned());
+            let live = get_json(&ep, "/metrics").and_then(|v| v.get("live").cloned());
             let s = |k: &str| live.as_ref().and_then(|l| l.get(k)).cloned();
             Status {
                 head: "Strata".into(),
@@ -219,13 +215,11 @@ pub(crate) fn think(conf: &Conf, question: &str, context: &str) -> Result<Answer
     }
     let c = client(Duration::from_secs(900)).ok_or("通信の準備に失敗しました")?;
     let resp = c
-        .post(format!("{}/v1/chat/completions", head.ep()))
-        .json(&body)
-        .send()
+        .post(head.ep(), "/v1/chat/completions", &body)
         .map_err(|e| format!("{} に接続できません: {e}", head.name()))?;
     if !resp.status().is_success() {
         let code = resp.status();
-        let msg = resp.text().unwrap_or_default();
+        let msg = crate::ai_http::mask(&resp.text().unwrap_or_default());
         return Err(format!("{} がエラーを返しました（{code}）{}", head.name(), msg.chars().take(120).collect::<String>()));
     }
     let v: serde_json::Value = resp.json().map_err(|e| format!("{} の応答を読めません: {e}", head.name()))?;

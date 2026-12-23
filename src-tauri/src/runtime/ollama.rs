@@ -57,16 +57,16 @@ pub(crate) fn has_winget() -> bool {
 
 /// サーバが応答するか（短時間・tokio文脈外スレッドで blocking）。
 pub(crate) fn ollama_running(base: &str) -> bool {
-    let url = format!("{base}/api/version");
+    answers(base, "/api/version")
+}
+
+fn answers(base: &str, path: &str) -> bool {
     std::thread::scope(|s| {
         s.spawn(|| {
-            reqwest::blocking::Client::builder()
-                .timeout(std::time::Duration::from_secs(3))
-                .build()
+            crate::ai_http::Http::new(|b| b.timeout(std::time::Duration::from_secs(3)))
                 .ok()
-                .and_then(|c| c.get(&url).send().ok())
-                .map(|r| r.status().is_success())
-                .unwrap_or(false)
+                .and_then(|c| c.get(base, path).ok())
+                .is_some_and(|r| r.status().is_success())
         })
         .join()
         .unwrap_or(false)
@@ -79,20 +79,7 @@ pub(crate) fn ollama_running(base: &str) -> bool {
 /// 汎用の provider="openai" には使わない — 遠隔・認証付きだと 401 が正常応答であり、
 /// 「未起動」と区別できないため（preflight は従来どおり Info で未検査と報告する）。
 pub(crate) fn lmstudio_running(base: &str) -> bool {
-    let url = format!("{}/models", base.trim_end_matches('/'));
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            reqwest::blocking::Client::builder()
-                .timeout(std::time::Duration::from_secs(3))
-                .build()
-                .ok()
-                .and_then(|c| c.get(&url).send().ok())
-                .map(|r| r.status().is_success())
-                .unwrap_or(false)
-        })
-        .join()
-        .unwrap_or(false)
-    })
+    answers(base.trim_end_matches('/'), "/models")
 }
 
 /// AIパネル起動時の状態確認。
@@ -199,13 +186,9 @@ pub(crate) fn ai_pull_model(
         |job| {
     std::thread::scope(|s| {
         s.spawn(|| {
-            let client = reqwest::blocking::Client::builder()
-                .build()
-                .map_err(|e| format!("HTTPクライアントの生成に失敗: {e}"))?;
+            let client = crate::ai_http::Http::new(|b| b)?;
             let resp = client
-                .post(format!("{base}/api/pull"))
-                .json(&serde_json::json!({ "model": model, "stream": true }))
-                .send()
+                .post(&base, "/api/pull", &serde_json::json!({ "model": model, "stream": true }))
                 .map_err(|e| format!("取得を開始できません（Ollamaが起動しているか確認）: {e}"))?;
             if !resp.status().is_success() {
                 return Err(format!("モデル取得に失敗 ({})", resp.status()));

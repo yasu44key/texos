@@ -241,12 +241,12 @@ fn check_requires(req: &ModRequires, app_data: &Path, filters_dir: &Path) -> Vec
         match dep.provider.as_str() {
             "ollama" if !ollama_running(&dep.endpoint) => missing.push(format!(
                 "AI エンドポイント {} に接続できません（Ollama 未起動・モデル: {}）",
-                dep.endpoint, dep.model
+                crate::ai_http::shown(&dep.endpoint), dep.model
             )),
             // v1.7.3 LM Studio も到達確認の対象（汎用 openai 準拠は従来どおり対象外）。
             "lmstudio" if !lmstudio_running(&dep.endpoint) => missing.push(format!(
                 "AI エンドポイント {} に接続できません（LM Studio のローカルサーバ未起動・モデル: {}）",
-                dep.endpoint, dep.model
+                crate::ai_http::shown(&dep.endpoint), dep.model
             )),
             _ => {}
         }

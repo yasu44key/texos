@@ -55,10 +55,23 @@ pub(crate) fn server(provider: &str) -> &'static Server {
     all.iter().find(|s| s.name == provider).unwrap_or(&all[0])
 }
 
-/// 実際に使う接続先: 空欄なら既定。末尾の / は落とす。
+/// 実際に使う接続先: 空欄なら既定。貼り付けた完全な URL は、足す前の形へ戻す（tidy）。
 pub(crate) fn endpoint_or_default(provider: &str, endpoint: Option<&str>) -> String {
     let e = endpoint.map(str::trim).filter(|e| !e.is_empty()).unwrap_or(&server(provider).endpoint);
-    e.trim_end_matches('/').to_string()
+    tidy(&server(provider).wire, e)
+}
+
+/// 末尾の / と、TexoS が自分で足す部分（/chat/completions など）を落とす。独自の接頭辞は残す。
+fn tidy(wire: &str, url: &str) -> String {
+    let tails: &[&str] = match wire {
+        "ollama" => &["/api/chat", "/api/tags", "/api/generate", "/api/embed"],
+        _ => &["/chat/completions", "/models", "/embeddings"],
+    };
+    let mut e = url.trim_end_matches('/');
+    while let Some(r) = tails.iter().find_map(|t| e.strip_suffix(t)) {
+        e = r.trim_end_matches('/');
+    }
+    e.to_string()
 }
 
 /// モデルが空欄のときの既定（Ollama のモデル名）。
@@ -91,6 +104,14 @@ mod tests {
         assert!(!known("anthropic"));
         assert_eq!(endpoint_or_default("ollama", Some(" http://h:1/ ")), "http://h:1");
         assert_eq!(endpoint_or_default("openai", Some("  ")), "http://localhost:1234/v1");
+        // 完全な URL を貼っても二重にならない。独自の接頭辞と、似た名前は残す。
+        for u in ["http://h/v1/chat/completions", "http://h/v1/models/", "http://h/v1//", "http://h/v1/embeddings"] {
+            assert_eq!(endpoint_or_default("openai", Some(u)), "http://h/v1");
+        }
+        assert_eq!(endpoint_or_default("lmstudio", Some("https://h/proxy/v1/models")), "https://h/proxy/v1");
+        assert_eq!(endpoint_or_default("openai", Some("https://h/v1beta/openai/")), "https://h/v1beta/openai");
+        assert_eq!(endpoint_or_default("openai", Some("http://h/mymodels")), "http://h/mymodels");
+        assert_eq!(endpoint_or_default("ollama", Some("http://h:1/api/chat")), "http://h:1");
         for s in &catalog().servers {
             assert!(matches!(s.wire.as_str(), "ollama" | "openai"), "{}", s.name);
         }

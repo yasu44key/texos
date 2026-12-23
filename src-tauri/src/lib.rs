@@ -10,6 +10,7 @@ mod drag_drop;
 mod drag_out;
 mod flow;
 // v1.8.9 AIカード: モデル能力の検出・キャッシュ・送信判定。
+mod ai_http;
 mod ai_models;
 mod ai_servers;
 mod os_icon;

@@ -221,21 +221,16 @@ impl Embedder {
     }
 
     fn embed_blocking(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
-        let client = reqwest::blocking::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(600))
-            .build()
-            .map_err(|e| format!("HTTPクライアントの生成に失敗: {e}"))?;
+        let client = crate::ai_http::Http::new(|b| {
+            b.connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(600))
+        })?;
         let compat = flow::is_openai_compat(&self.provider);
-        let url = if compat {
-            format!("{}/embeddings", self.endpoint.trim_end_matches('/'))
-        } else {
-            format!("{}/api/embed", ollama_base(Some(&self.endpoint)))
-        };
+        let base = crate::ai_servers::endpoint_or_default(&self.provider, Some(&self.endpoint));
+        let path = if compat { "/embeddings" } else { "/api/embed" };
         let body = serde_json::json!({ "model": self.model, "input": texts });
-        let resp = client.post(&url).json(&body).send().map_err(|e| {
+        let resp = client.post(&base, path, &body).map_err(|e| {
             if e.is_connect() {
-                format!("埋め込みサーバーにつながりません（{url}）— Ollama 等が起動しているか確かめてください")
+                format!("埋め込みサーバーにつながりません（{base}{path}）— Ollama 等が起動しているか確かめてください")
             } else {
                 format!("埋め込みの要求に失敗しました: {e}")
             }
@@ -249,8 +244,8 @@ impl Embedder {
                 .get("error")
                 .map(|e| e.get("message").unwrap_or(e))
                 .and_then(|e| e.as_str())
-                .unwrap_or("")
-                .to_string();
+                .map(crate::ai_http::mask)
+                .unwrap_or_default();
             if status.as_u16() == 404 || msg.contains("not found") {
                 return Err(format!(
                     "埋め込みモデル「{m}」が見つかりません。Ollama なら `ollama pull {m}` で入れてください（{msg}）",

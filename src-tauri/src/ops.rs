@@ -164,6 +164,7 @@ pub(crate) fn create_op_card_in(
     y: f64,
 ) -> Result<String, String> {
     parse_op_spec(&spec)?;
+    flow::check_endpoints(&spec)?;
     p.conn
         .execute(
             "INSERT OR IGNORE INTO real_bodies (id, mime_type, size, created_at)
@@ -193,6 +194,7 @@ pub(crate) fn update_op_card(id: &str, spec: &str, state: &AppState) -> Result<(
 /// update_op_card の本体（v1.11 MCP 接続と共用）。
 pub(crate) fn update_op_card_in(p: &Project, id: &str, spec: &str) -> Result<(), String> {
     parse_op_spec(spec)?;
+    flow::check_endpoints(spec)?;
     let n = p
         .conn
         .execute(

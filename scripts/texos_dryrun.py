@@ -49,6 +49,16 @@ def _load_catalog() -> list:
 CATALOG = {b["name"]: b for b in _load_catalog()}
 
 
+def tidy_endpoint(wire, url):
+    """完全な URL を貼ったときも、足す前の形へ戻す（本体 ai_servers.rs の tidy と同じ）。"""
+    tails = (("/api/chat", "/api/tags", "/api/generate", "/api/embed") if wire == "ollama"
+             else ("/chat/completions", "/models", "/embeddings"))
+    url = url.rstrip("/")
+    while url.endswith(tails):
+        url = url[:-len(next(t for t in tails if url.endswith(t)))].rstrip("/")
+    return url
+
+
 def ai_server(provider: str) -> dict:
     """AI の接続先の台帳（src/catalog/ai_servers.json）の1件。知らない名前は先頭（Ollama）。"""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -524,7 +534,7 @@ class DryRun:
         provider = spec.get("provider") or "ollama"
         server = ai_server(provider)
         openai_like = server["wire"] == "openai"
-        endpoint = (spec.get("endpoint") or "").strip().rstrip("/") or server["endpoint"]
+        endpoint = tidy_endpoint(server["wire"], (spec.get("endpoint") or "").strip()) or server["endpoint"]
         messages = ([{"role": "system", "content": system}] if system.strip() else []) + \
                    [{"role": "user", "content": user}]
         if openai_like:

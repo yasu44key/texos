@@ -743,11 +743,9 @@ fn agent_turn_once(
         "additionalProperties": false
     });
     let thinking = ai.think != "off";
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(if thinking { 180 } else { 60 }))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::ai_http::Http::new(|b| {
+        b.connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(if thinking { 180 } else { 60 }))
+    })?;
     let content = if ai.is_ollama() {
         let mut body = serde_json::json!({
             "model": ai.model,
@@ -760,14 +758,14 @@ fn agent_turn_once(
             "messages": messages
         });
         merge_extra(&mut body, &ai.extra);
-        let url = format!("{}/api/chat", ai.ep);
-        let mut resp = client.post(&url).json(&body).send().map_err(|e| format!("AI に接続できません: {e}"))?;
+        let path = "/api/chat";
+        let mut resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
         if !resp.status().is_success() {
             // think を知らない古いサーバ・モデル向けにもう一度（think 抜き）。
             if let Some(o) = body.as_object_mut() {
                 o.remove("think");
             }
-            resp = client.post(&url).json(&body).send().map_err(|e| format!("AI に接続できません: {e}"))?;
+            resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
             if !resp.status().is_success() {
                 return Err(format!("AI がエラーを返しました（{}）", resp.status()));
             }
@@ -793,15 +791,15 @@ fn agent_turn_once(
             body["reasoning_effort"] = serde_json::Value::String(effort.into());
         }
         merge_extra(&mut body, &ai.extra);
-        let url = format!("{}/chat/completions", ai.ep);
-        let mut resp = client.post(&url).json(&body).send().map_err(|e| format!("AI に接続できません: {e}"))?;
+        let path = "/chat/completions";
+        let mut resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
         if !resp.status().is_success() {
             // json_schema・reasoning_effort を知らないサーバ向けにもう一度（json_object・思考指定なし）。
             if let Some(o) = body.as_object_mut() {
                 o.remove("reasoning_effort");
                 o.insert("response_format".into(), serde_json::json!({ "type": "json_object" }));
             }
-            resp = client.post(&url).json(&body).send().map_err(|e| format!("AI に接続できません: {e}"))?;
+            resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
             if !resp.status().is_success() {
                 return Err(format!("AI がエラーを返しました（{}）", resp.status()));
             }
@@ -886,11 +884,8 @@ fn strip_think_tags(s: &str) -> String {
 /// 稼働開始時に振り分け用モデルを先に載せる（1発目の待ちを消す・失敗は黙って無視）。
 fn warm_up(ep: String, model: String) {
     std::thread::spawn(move || {
-        if let Ok(c) = reqwest::blocking::Client::builder().timeout(Duration::from_secs(120)).build() {
-            let _ = c
-                .post(format!("{ep}/api/generate"))
-                .json(&serde_json::json!({ "model": model, "keep_alive": AI_KEEP_ALIVE }))
-                .send();
+        if let Ok(c) = crate::ai_http::Http::new(|b| b.timeout(Duration::from_secs(120))) {
+            let _ = c.post(&ep, "/api/generate", &serde_json::json!({ "model": model, "keep_alive": AI_KEEP_ALIVE }));
         }
     });
 }

@@ -688,7 +688,7 @@ fn inspect_dependencies(g: &Graph, app_data: &Path, filters_dir: &Path, f: &mut 
                                 f.push(Finding {
                                     level: Level::Warning,
                                     category: "依存未解決",
-                                    message: format!("AI エンドポイント {} に接続できません（Ollama 未起動）", endpoint),
+                                    message: format!("AI エンドポイント {} に接続できません（Ollama 未起動）", crate::ai_http::shown(&endpoint)),
                                 });
                             }
                         }
@@ -700,7 +700,7 @@ fn inspect_dependencies(g: &Graph, app_data: &Path, filters_dir: &Path, f: &mut 
                                     category: "依存未解決",
                                     message: format!(
                                         "AI エンドポイント {} に接続できません（LM Studio のローカルサーバ未起動 — Developer タブで Status: Running に）",
-                                        endpoint
+                                        crate::ai_http::shown(&endpoint)
                                     ),
                                 });
                             }
@@ -712,7 +712,7 @@ fn inspect_dependencies(g: &Graph, app_data: &Path, filters_dir: &Path, f: &mut 
                             category: "未検査",
                             message: format!(
                                 "「{}」の {} 準拠エンドポイント（{}）は自動検査の対象外です（起動は手動で確認してください）",
-                                n.label, provider, endpoint
+                                n.label, provider, crate::ai_http::shown(&endpoint)
                             ),
                         }),
                     }
