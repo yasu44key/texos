@@ -2,7 +2,7 @@ import { IconText } from "./icons";
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CATALOG, OP_CARDS } from "../catalog";
-import { McpServerField, type McpServer, type McpUse } from "./McpServerField";
+import { McpServerField, serverOf, type McpServer, type McpUse } from "./McpServerField";
 
 // v1.4.29 ⑤: ビルトインフィルタの設定ダイアログ。
 // 従来の JSON 直編集（小さなプロンプト窓）を廃し、builtin 種別ごとのパラメータスキーマから
@@ -37,7 +37,7 @@ interface FieldSchema {
   /** v1.5.4 WS-P2: カンマ区切りの値を文字列配列として保存する（例 events）。 */
   asList?: boolean;
   /** V2.4: この項目がこの値のときだけ出す（出ていない欄のキーは保存しない）。 */
-  showIf?: { key: string; value: string };
+  showIf?: { key: string; value: string | string[] };
 }
 
 interface BuiltinSchema {
@@ -130,7 +130,7 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
 
   const setVal = (k: string, val: string) => setVals((prev) => ({ ...prev, [k]: val }));
 
-  const shown = (f: FieldSchema) => !f.showIf || vals[f.showIf.key] === f.showIf.value;
+  const shown = (f: FieldSchema) => !f.showIf || [f.showIf.value].flat().includes(vals[f.showIf.key]);
 
   // v1.8.3: フォルダ参照。プロジェクト配下を選んだときは相対パスに畳んで保存する
   // （＝プロジェクトごと移動・配布しても壊れない。プロジェクト自身なら空欄＝既定）。
@@ -152,7 +152,7 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
         delete spec[f.key];
         if (f.type === "mcp_server") delete spec.mcp_use;
       } else if (f.type === "mcp_server") {
-        spec[f.key] = JSON.parse(raw);
+        spec[f.key] = serverOf(JSON.parse(raw) as McpServer, vals.skill_source === "mcp_http");
         spec.mcp_use = JSON.parse(vals.mcp_use);
       } else if (f.asList) {
         // カンマ区切り → 文字列配列（events 等）。空欄はキーごと省く。
@@ -346,6 +346,8 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
                   </select>
                 ) : f.type === "mcp_server" ? (
                   <McpServerField
+                    key={vals.skill_source}
+                    byUrl={vals.skill_source === "mcp_http"}
                     server={JSON.parse(vals[f.key]) as McpServer}
                     use={JSON.parse(vals.mcp_use) as McpUse}
                     onServer={(s) => setVal(f.key, JSON.stringify(s))}

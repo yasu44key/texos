@@ -44,8 +44,15 @@ impl Key {
 
 static KEYS: Mutex<BTreeMap<String, Key>> = Mutex::new(BTreeMap::new());
 
-fn key_of(id: &str) -> Option<Key> {
+pub(crate) fn key_of(id: &str) -> Option<Key> {
     KEYS.lock().unwrap().get(id).cloned()
+}
+
+/// MCP の URL のキー用（id は mcp_http::key_id。AI の接続先とは名前で分かれる）。
+pub(crate) fn put_key(id: &str, text: &str) -> Result<(), String> {
+    let k = Key::parse(text)?;
+    KEYS.lock().unwrap().insert(id.into(), k);
+    Ok(())
 }
 
 pub(crate) fn drop_key(id: &str) {
@@ -182,7 +189,7 @@ pub(crate) fn id_of(conn: &str) -> Result<(String, reqwest::Url), String> {
 }
 
 /// この PC・家の中のサーバーか。名前で書いたものは localhost だけを内とみなす（名前からは分からない）。
-fn inside(u: &reqwest::Url) -> bool {
+pub(crate) fn inside(u: &reqwest::Url) -> bool {
     match u.host() {
         Some(url::Host::Ipv4(ip)) => crate::web::ip_is_private(&ip.into()),
         Some(url::Host::Ipv6(ip)) => crate::web::ip_is_private(&ip.into()),

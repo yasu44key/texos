@@ -241,7 +241,7 @@ pub(crate) fn build_on(mut set: ToolSet, cards: &[(String, FilterSpec)], cancel:
         o.iter().flatten().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
     };
     // TexoS の道具の名前は台帳どおりに保つため、先に入れる（ぶつかったら MCP の側に番号が付く）。
-    let is_mcp = |s: &FilterSpec| s.skill_source.as_deref() == Some("mcp");
+    let is_mcp = |s: &FilterSpec| matches!(s.skill_source.as_deref(), Some("mcp" | "mcp_http"));
     for (label, spec) in cards.iter().filter(|(_, s)| !is_mcp(s)) {
         if let Some(other) = spec.skill_source.as_deref().filter(|s| *s != "texos") {
             return Err(format!("スキルカード「{label}」の道具の出どころ「{other}」は、この TexoS では使えません"));
@@ -290,7 +290,7 @@ pub(crate) fn build_on(mut set: ToolSet, cards: &[(String, FilterSpec)], cancel:
             let server = spec
                 .mcp_server
                 .as_ref()
-                .ok_or_else(|| format!("スキルカード「{label}」に、MCP サーバーの起動方法が書かれていません"))?;
+                .ok_or_else(|| format!("スキルカード「{label}」に、MCP サーバーの起動方法か URL が書かれていません"))?;
             let c = mcp_client::connect(server, cancel).map_err(|e| format!("スキルカード「{label}」: {e}"))?;
             add_mcp(&mut set, label, spec, &c.tools);
             if !c.instructions.is_empty() {

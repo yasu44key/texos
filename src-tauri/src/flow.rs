@@ -328,7 +328,7 @@ pub struct FilterSpec {
     #[serde(default)]
     pub emit_mid: Option<String>,
     // --- V2.4 段階1: スキルカード（builtin:"skill"）---
-    /// 道具の出どころ: "texos"（TexoS 自身・既定）| "mcp"（同じ PC の MCP サーバー）。
+    /// 道具の出どころ: "texos"（TexoS 自身・既定）| "mcp"（同じ PC の MCP サーバー）| "mcp_http"（URL の MCP サーバー）。
     #[serde(default)]
     pub skill_source: Option<String>,
     /// "mcp" のときの、サーバーの起動方法（mcp.json の1件と同じ形）。

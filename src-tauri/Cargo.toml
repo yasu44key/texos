@@ -53,6 +53,8 @@ url = "2"
 # v1.7 P3 web_feed: RSS/Atom パース（MIT）。ライセンス確認済み 2026-07-17（計画 §6-6）。
 feed-rs = "2"
 pdf-extract = "0.12.1"
+# V2.4 段階5e: URL の MCP サーバーとの通信（中断で接続を閉じるため非同期で読む）。reqwest が既に使っている。
+tokio = { version = "1", features = ["rt", "time", "macros"] }
 
 [dev-dependencies]
 # v1.4.0 AIフィルタの回帰テスト用。本番(Tauri command async)と同じ tokio 文脈を

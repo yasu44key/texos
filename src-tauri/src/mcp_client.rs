@@ -1,7 +1,7 @@
-// --- 同じ PC の MCP サーバーを使う側（V2.4 段階2）-------------------------------------------------
+// --- MCP サーバーを使う側（V2.4 段階2・5e）-------------------------------------------------
 // docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §5.4・§8.7。
 // スキルカード（skill_source:"mcp"）に書かれたプログラムを子プロセスとして起動し、標準入出力で
-// 1行1 JSON-RPC をやり取りする。TexoS を外から動かす口（mcp_bridge.rs）とは向きが逆。
+// 1行1 JSON-RPC をやり取りする。URL で書かれたもの（skill_source:"mcp_http"）は mcp_http.rs が話す。TexoS を外から動かす口（mcp_bridge.rs）とは向きが逆。
 //
 // 決まり:
 // - 起動してよいかは「この PC で人が許したか」で決める（app_data/mcp_trust.json に起動方法の
@@ -9,6 +9,7 @@
 // - キーの本体はカードに保存させない（check）。環境変数の名前 ${NAME} で書いてもらう。
 // - サーバーは使うときに起動し、しばらく使わなければ止める。TexoS が終われば一緒に終わる。
 
+use crate::mcp_http::{self, Fail, Http};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -30,10 +31,17 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(600);
 const IDLE: Duration = Duration::from_secs(600);
 const STDERR_TAIL: usize = 1500;
 
-/// サーバーの起動方法。LM Studio・Claude の mcp.json の1件と同じ形。
+/// サーバーの起動方法か URL。LM Studio・Claude の mcp.json の1件と同じ形。
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct McpServer {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub command: String,
+    /// URL のサーバー。書いてあれば、起動はせずここへつなぐ。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    /// URL のサーバーに API キーが要る（キーの本体は書かない）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auth: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -43,12 +51,23 @@ pub struct McpServer {
 impl McpServer {
     /// 起動方法が同じかを見分ける印。どこか1つでも変われば別物（＝もう一度許しが要る）。
     fn key(&self) -> String {
-        let s = json!([self.command, self.args, self.env]).to_string();
+        let s = match self.is_url() {
+            true => json!(["url", mcp_http::tidy(&self.url).map(String::from).unwrap_or_default(), self.auth]),
+            false => json!([self.command, self.args, self.env]),
+        };
+        let s = s.to_string();
         Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// 人に見せる起動の1行。
+    pub(crate) fn is_url(&self) -> bool {
+        !self.url.trim().is_empty()
+    }
+
+    /// 人に見せる起動の1行（URL のサーバーなら、つなぐ先）。
     pub(crate) fn line(&self) -> String {
+        if self.is_url() {
+            return mcp_http::tidy(&self.url).map(String::from).unwrap_or_default();
+        }
         let q = |s: &String| if s.is_empty() || s.contains(' ') { format!("\"{s}\"") } else { s.clone() };
         std::iter::once(&self.command).chain(&self.args).map(q).collect::<Vec<_>>().join(" ")
     }
@@ -56,6 +75,12 @@ impl McpServer {
     /// 保存・起動の前の検査。
     pub(crate) fn check(&self) -> Result<(), String> {
         let c = self.command.trim();
+        if self.is_url() {
+            if !c.is_empty() || !self.args.is_empty() || !self.env.is_empty() {
+                return Err("MCP サーバーは、URL か起動するプログラムのどちらか一方だけを書いてください".into());
+            }
+            return mcp_http::tidy(&self.url).map(|_| ());
+        }
         if c.is_empty() {
             return Err("起動するプログラム（command）を書いてください".into());
         }
@@ -148,13 +173,23 @@ fn is_trusted(s: &McpServer) -> bool {
 
 type Waiting = Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>;
 
-pub struct Conn {
+/// 起動した子プロセス。
+struct Proc {
     child: Mutex<Child>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     waiting: Waiting,
     dead: Arc<AtomicBool>,
     stderr: Arc<Mutex<String>>,
     next: AtomicU64,
+}
+
+enum Link {
+    Proc(Proc),
+    Http(Box<Http>),
+}
+
+pub struct Conn {
+    link: Link,
     /// いま待っている呼び出しの数（使っている最中に止めない）。
     busy: AtomicUsize,
     last: Mutex<Instant>,
@@ -192,9 +227,8 @@ fn resolve(command: &str) -> PathBuf {
     PathBuf::from(command)
 }
 
-impl Conn {
-    fn start(s: &McpServer, cancel: &AtomicBool) -> Result<Conn, String> {
-        s.check()?;
+impl Proc {
+    fn start(s: &McpServer) -> Result<Proc, String> {
         let mut c = Command::new(resolve(s.command.trim()));
         c.args(&s.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(h) = dirs::home_dir() {
@@ -276,27 +310,11 @@ impl Conn {
             });
         }
 
-        let mut conn = Conn {
-            child: Mutex::new(child),
-            stdin,
-            waiting,
-            dead,
-            stderr,
-            next: AtomicU64::new(1),
-            busy: AtomicUsize::new(0),
-            last: Mutex::new(Instant::now()),
-            instructions: String::new(),
-            tools: vec![],
-        };
-        // 失敗したら Drop が子プロセスを止める。
-        conn.handshake(cancel).map_err(|e| {
-            let tail = conn.stderr.lock().unwrap().trim().to_string();
-            if tail.is_empty() { e } else { format!("{e}\n（サーバーの出力の末尾）\n{tail}") }
-        })?;
-        Ok(conn)
+        Ok(Proc { child: Mutex::new(child), stdin, waiting, dead, stderr, next: AtomicU64::new(1) })
     }
 
-    fn handshake(&mut self, cancel: &AtomicBool) -> Result<(), String> {
+    /// 始めの挨拶。返すのはサーバー自身の説明。
+    fn hello(&self, cancel: &AtomicBool) -> Result<String, String> {
         let init = self.request(
             "initialize",
             json!({ "protocolVersion": PROTOCOL, "capabilities": {},
@@ -304,27 +322,8 @@ impl Conn {
             START_TIMEOUT,
             cancel,
         )?;
-        self.instructions = init["instructions"].as_str().unwrap_or_default().trim().to_string();
         send_line(&self.stdin, &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
-        let mut cursor: Option<String> = None;
-        for _ in 0..50 {
-            let p = cursor.take().map(|c| json!({ "cursor": c })).unwrap_or(json!({}));
-            let r = self.request("tools/list", p, LIST_TIMEOUT, cancel)?;
-            for t in r["tools"].as_array().into_iter().flatten() {
-                let Some(name) = t["name"].as_str().filter(|n| !n.is_empty()) else { continue };
-                self.tools.push(McpTool {
-                    name: name.into(),
-                    description: t["description"].as_str().or(t["title"].as_str()).unwrap_or_default().trim().into(),
-                    schema: normal_schema(&t["inputSchema"]),
-                    read_only: t["annotations"]["readOnlyHint"].as_bool().unwrap_or(false),
-                });
-            }
-            cursor = r["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
-            if cursor.is_none() {
-                break;
-            }
-        }
-        Ok(())
+        Ok(init["instructions"].as_str().unwrap_or_default().trim().to_string())
     }
 
     fn alive(&self) -> bool {
@@ -332,14 +331,6 @@ impl Conn {
     }
 
     fn request(&self, method: &str, params: Value, timeout: Duration, cancel: &AtomicBool) -> Result<Value, String> {
-        self.busy.fetch_add(1, Ordering::SeqCst);
-        let r = self.request_inner(method, params, timeout, cancel);
-        *self.last.lock().unwrap() = Instant::now();
-        self.busy.fetch_sub(1, Ordering::SeqCst);
-        r
-    }
-
-    fn request_inner(&self, method: &str, params: Value, timeout: Duration, cancel: &AtomicBool) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         self.waiting.lock().unwrap().insert(id, tx);
@@ -381,17 +372,89 @@ impl Conn {
         }
     }
 
-    fn call(&self, tool: &str, args: &Value, cancel: &AtomicBool) -> Result<String, String> {
+    /// 失敗の説明に、標準エラーの末尾を添える。
+    fn explain(&self, e: String) -> String {
+        let tail = self.stderr.lock().unwrap().trim().to_string();
+        if tail.is_empty() { e } else { format!("{e}\n（サーバーの出力の末尾）\n{tail}") }
+    }
+}
+
+impl Conn {
+    fn start(s: &McpServer, cancel: &AtomicBool) -> Result<Conn, String> {
+        s.check()?;
+        let (link, instructions) = if s.is_url() {
+            let (h, i) = Http::open(&s.url, s.auth, LIST_TIMEOUT, cancel)?;
+            (Link::Http(Box::new(h)), i)
+        } else {
+            // 失敗したら Drop が子プロセスを止める。
+            let p = Proc::start(s)?;
+            let i = p.hello(cancel).map_err(|e| p.explain(e))?;
+            (Link::Proc(p), i)
+        };
+        let mut conn = Conn { link, busy: AtomicUsize::new(0), last: Mutex::new(Instant::now()), instructions, tools: vec![] };
+        conn.read_tools(cancel).map_err(|e| match &conn.link {
+            Link::Proc(p) => p.explain(e),
+            Link::Http(_) => e,
+        })?;
+        Ok(conn)
+    }
+
+    fn read_tools(&mut self, cancel: &AtomicBool) -> Result<(), String> {
+        let mut cursor: Option<String> = None;
+        for _ in 0..50 {
+            let p = cursor.take().map(|c| json!({ "cursor": c })).unwrap_or(json!({}));
+            let r = self.request("tools/list", p, LIST_TIMEOUT, cancel).map_err(Fail::text)?;
+            for t in r["tools"].as_array().into_iter().flatten() {
+                let Some(name) = t["name"].as_str().filter(|n| !n.is_empty()) else { continue };
+                if let Link::Http(h) = &mut self.link {
+                    if !h.learn(name, &t["inputSchema"]) {
+                        continue;
+                    }
+                }
+                self.tools.push(McpTool {
+                    name: name.into(),
+                    description: t["description"].as_str().or(t["title"].as_str()).unwrap_or_default().trim().into(),
+                    schema: normal_schema(&t["inputSchema"]),
+                    read_only: t["annotations"]["readOnlyHint"].as_bool().unwrap_or(false),
+                });
+            }
+            cursor = r["nextCursor"].as_str().filter(|c| !c.is_empty()).map(String::from);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn alive(&self) -> bool {
+        match &self.link {
+            Link::Proc(p) => p.alive(),
+            Link::Http(h) => h.alive(),
+        }
+    }
+
+    fn request(&self, method: &str, params: Value, timeout: Duration, cancel: &AtomicBool) -> Result<Value, Fail> {
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        let r = match &self.link {
+            Link::Proc(p) => p.request(method, params, timeout, cancel).map_err(Fail::Other),
+            Link::Http(h) => h.request(method, params, timeout, cancel),
+        };
+        *self.last.lock().unwrap() = Instant::now();
+        self.busy.fetch_sub(1, Ordering::SeqCst);
+        r
+    }
+
+    pub(crate) fn call(&self, tool: &str, args: &Value, cancel: &AtomicBool) -> Result<String, Fail> {
         let r = self.request("tools/call", json!({ "name": tool, "arguments": args }), CALL_TIMEOUT, cancel)?;
         let text = result_text(&r);
         if r["isError"].as_bool().unwrap_or(false) {
-            return Err(if text.is_empty() { "道具が失敗しました".into() } else { text });
+            return Err(Fail::Other(if text.is_empty() { "道具が失敗しました".into() } else { text }));
         }
         Ok(if text.is_empty() { "（成功。返された内容はありません）".into() } else { text })
     }
 }
 
-impl Drop for Conn {
+impl Drop for Proc {
     fn drop(&mut self) {
         // 作法どおり標準入力を閉じて待ち、終わらなければ木ごと止める。
         *self.stdin.lock().unwrap() = None;
@@ -450,7 +513,7 @@ type Slot = Arc<Mutex<Option<Arc<Conn>>>>;
 /// 起動方法ごとに1つ。枠ごとに鍵を分ける＝1つの起動を待つ間も、ほかのサーバーは使える。
 static SLOTS: Mutex<BTreeMap<String, Slot>> = Mutex::new(BTreeMap::new());
 
-fn open(s: &McpServer, cancel: &AtomicBool) -> Result<Arc<Conn>, String> {
+pub(crate) fn open(s: &McpServer, cancel: &AtomicBool) -> Result<Arc<Conn>, String> {
     let slot = SLOTS.lock().unwrap().entry(s.key()).or_default().clone();
     let mut g = slot.lock().unwrap();
     if let Some(c) = g.as_ref().filter(|c| c.alive()) {
@@ -494,6 +557,12 @@ pub(crate) fn stop_all() {
 pub(crate) fn connect(s: &McpServer, cancel: &AtomicBool) -> Result<Arc<Conn>, String> {
     s.check()?;
     if !is_trusted(s) {
+        if s.is_url() {
+            return Err(format!(
+                "この MCP サーバーへつなぐことは、この PC でまだ許可されていないので、何も送っていません: {}\nスキルカードの設定を開き、「道具を取得」を押して許可してください",
+                s.line()
+            ));
+        }
         return Err(format!(
             "このプログラムの起動は、この PC でまだ許可されていません: {}\nスキルカードの設定を開き、「道具を取得」を押して許可してください",
             s.line()
@@ -503,7 +572,11 @@ pub(crate) fn connect(s: &McpServer, cancel: &AtomicBool) -> Result<Arc<Conn>, S
 }
 
 pub(crate) fn call(s: &McpServer, tool: &str, args: &Value, cancel: &AtomicBool) -> Result<String, String> {
-    connect(s, cancel)?.call(tool, args, cancel)
+    match connect(s, cancel)?.call(tool, args, cancel) {
+        // セッションが切れていた。まだ実行されていないので、つなぎ直して1回だけやり直す。
+        Err(Fail::Stale(_)) => connect(s, cancel)?.call(tool, args, cancel).map_err(Fail::text),
+        r => r.map_err(Fail::text),
+    }
 }
 
 // --- 設定画面 -----------------------------------------------------------------------------------
@@ -513,6 +586,8 @@ pub(crate) struct Probe {
     /// まだ許しが無い（道具は空）。画面で line を見せて尋ねる。
     needs_trust: bool,
     line: String,
+    /// URL のサーバーが PC・家の外にある。
+    outside: bool,
     tools: Vec<McpTool>,
 }
 
@@ -522,14 +597,15 @@ pub(crate) async fn mcp_server_probe(server: McpServer, allow: bool) -> Result<P
     tauri::async_runtime::spawn_blocking(move || {
         server.check()?;
         let line = server.line();
+        let outside = server.is_url() && !crate::ai_access::inside(&mcp_http::tidy(&server.url)?);
         if !is_trusted(&server) {
             if !allow {
-                return Ok(Probe { needs_trust: true, line, tools: vec![] });
+                return Ok(Probe { needs_trust: true, line, outside, tools: vec![] });
             }
             trust_in(APP_DATA.get().ok_or("TexoS の準備ができていません")?, &server)?;
         }
         let c = open(&server, &AtomicBool::new(false))?;
-        Ok(Probe { needs_trust: false, line, tools: c.tools.clone() })
+        Ok(Probe { needs_trust: false, line, outside, tools: c.tools.clone() })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -540,12 +616,33 @@ pub(crate) struct Preset {
     from: String,
     name: String,
     server: McpServer,
+    /// 写さなかったものがあるときの説明。
+    note: Option<String>,
 }
 
 /// mcp.json の形（{"mcpServers":{…}}・その中身だけ・1件だけ）を読む。キーらしい値は写さず、
-/// 環境変数の名前に置き換える。URL の MCP（ネットの外の段階）は拾わない。
+/// 環境変数の名前に置き換える。URL のサーバーは、キーの見出しがあれば「キーが要る」の印だけを写す。
 fn parse_servers(from: &str, v: &Value) -> Vec<Preset> {
     let one = |name: &str, v: &Value| -> Option<Preset> {
+        // 古い方式（HTTP+SSE）は使えない。
+        if v["type"] == "sse" {
+            return None;
+        }
+        if let Some(url) = v["url"].as_str() {
+            let heads: Vec<&String> = v["headers"].as_object().into_iter().flatten().map(|(k, _)| k).collect();
+            let auth = heads.iter().any(|k| k.eq_ignore_ascii_case("authorization"));
+            let rest: Vec<&str> = heads.iter().filter(|k| !k.eq_ignore_ascii_case("authorization")).map(|k| k.as_str()).collect();
+            let mut note = Vec::new();
+            if auth {
+                note.push("キーは写していません。「API キー」の欄に入れてください".to_string());
+            }
+            if !rest.is_empty() {
+                note.push(format!("ヘッダー（{}）には対応していないので、写していません", rest.join("・")));
+            }
+            let server = McpServer { url: url.trim().into(), auth, ..Default::default() };
+            server.check().ok()?;
+            return Some(Preset { from: from.into(), name: name.into(), server, note: (!note.is_empty()).then(|| note.join("。")) });
+        }
         let mut server: McpServer = serde_json::from_value(v.clone()).ok()?;
         for (k, val) in server.env.iter_mut() {
             if secret_name(k) && env_ref(val).is_none() {
@@ -554,9 +651,9 @@ fn parse_servers(from: &str, v: &Value) -> Vec<Preset> {
         }
         // 引数にキーがあるものは出さない（画面にも写さない）。
         server.check().ok()?;
-        Some(Preset { from: from.into(), name: name.into(), server })
+        Some(Preset { from: from.into(), name: name.into(), server, note: None })
     };
-    if v["command"].is_string() {
+    if v["command"].is_string() || v["url"].is_string() {
         return one("", v).into_iter().collect();
     }
     let m = v.get("mcpServers").or(v.get("servers")).unwrap_or(v);
@@ -599,7 +696,7 @@ pub(crate) fn mcp_server_parse(text: String) -> Result<Vec<Preset>, String> {
         .map_err(|e| format!("JSON を読めません: {e}"))?;
     let got = parse_servers("貼り付け", &v);
     if got.is_empty() {
-        return Err("command のあるサーバーが見つかりません（URL の MCP と、引数にキーを書く形は使えません）".into());
+        return Err("使えるサーバーが見つかりません（古い方式の URL（sse）と、引数や URL にキーを書く形は使えません）".into());
     }
     Ok(got)
 }
@@ -634,7 +731,7 @@ for line in sys.stdin:
 "#;
 
     pub(crate) fn fake() -> McpServer {
-        McpServer { command: py(), args: vec!["-c".into(), FAKE.into()], env: BTreeMap::new() }
+        McpServer { command: py(), args: vec!["-c".into(), FAKE.into()], ..Default::default() }
     }
 
     #[test]
@@ -649,7 +746,7 @@ for line in sys.stdin:
         assert!(c.tools[1].schema.get("required").is_none() && c.tools[1].schema["properties"].is_object());
         let r = c.call("echo.text", &json!({ "t": "あ" }), &no).unwrap();
         assert!(r.starts_with("echo あ") && r.contains("画像"), "{r}");
-        assert_eq!(c.call("list_cards", &json!({}), &no).unwrap_err(), "bad");
+        assert_eq!(c.call("list_cards", &json!({}), &no).unwrap_err().text(), "bad");
         // 中断はすぐ効き、サーバーは使い続けられる。
         let t = Instant::now();
         let stop = Arc::new(AtomicBool::new(false));
@@ -658,11 +755,11 @@ for line in sys.stdin:
             std::thread::sleep(Duration::from_millis(300));
             s2.store(true, Ordering::Relaxed);
         });
-        assert!(c.call("slow", &json!({}), &stop).unwrap_err().contains("中断"));
+        assert!(c.call("slow", &json!({}), &stop).unwrap_err().text().contains("中断"));
         assert!(t.elapsed() < Duration::from_secs(3));
         assert!(Arc::ptr_eq(&c, &open(&s, &no).unwrap()), "起動済みを使い回す");
         // 落ちたら気づき、次は起動し直す。
-        assert!(c.call("die", &json!({}), &no).unwrap_err().contains("終了"));
+        assert!(c.call("die", &json!({}), &no).unwrap_err().text().contains("終了"));
         let c2 = open(&s, &no).unwrap();
         assert!(!Arc::ptr_eq(&c, &c2) && c2.call("echo.text", &json!({ "t": "b" }), &no).is_ok());
     }
@@ -686,6 +783,7 @@ for line in sys.stdin:
             command: c.into(),
             args: a.iter().map(|s| s.to_string()).collect(),
             env: e.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Default::default()
         };
         assert!(mk("uvx", &["blender-mcp"], &[("BLENDER_PORT", "9876")]).check().is_ok());
         assert!(mk("npx", &["x"], &[("GITHUB_TOKEN", "${GITHUB_TOKEN}")]).check().is_ok());
@@ -722,11 +820,15 @@ for line in sys.stdin:
         let n = |t: &str| -> Vec<String> {
             mcp_server_parse(t.into()).unwrap().into_iter().map(|p| format!("{}:{}", p.name, p.server.line())).collect()
         };
-        assert_eq!(n(r#"{"mcpServers":{"b":{"command":"uvx","args":["blender-mcp"]},"u":{"url":"https://x"}}}"#), ["b:uvx blender-mcp"]);
+        assert_eq!(n(r#"{"mcpServers":{"b":{"command":"uvx","args":["blender-mcp"]},"u":{"url":"https://x"}}}"#), ["b:uvx blender-mcp", "u:https://x/"]);
         assert_eq!(n(r#"{"command":"uvx","args":["a b"]}"#), [":uvx \"a b\""]);
         assert_eq!(n(r#""b": {"command":"uvx"},"#), ["b:uvx"]);
         assert!(mcp_server_parse("{".into()).is_err());
-        assert!(mcp_server_parse(r#"{"u":{"url":"https://x"}}"#.into()).is_err());
+        assert!(mcp_server_parse(r#"{"u":{"type":"sse","url":"https://x/sse"}}"#.into()).is_err());
+        assert!(mcp_server_parse(r#"{"u":{"url":"https://x/mcp?api_key=zzz"}}"#.into()).is_err());
+        let p = mcp_server_parse(r#"{"url":"https://x/mcp","headers":{"Authorization":"Bearer hide-me","X-Team":"a"}}"#.into()).unwrap();
+        assert!(p[0].server.auth && p[0].note.as_ref().unwrap().contains("X-Team"));
+        assert!(!serde_json::to_string(&p).unwrap().contains("hide-me"));
         let p = mcp_server_parse(r#"{"g":{"command":"npx","env":{"GITHUB_TOKEN":"ghp_secret","A":"1"}}}"#.into()).unwrap();
         assert_eq!(p[0].server.env["GITHUB_TOKEN"], "${GITHUB_TOKEN}");
         assert_eq!(p[0].server.env["A"], "1");
