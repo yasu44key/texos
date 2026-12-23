@@ -2,14 +2,16 @@
 // docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §5。
 // スキルカードは「どの道具を、どう使わせるか」だけを持ち、自分では何も作らない。AI カードへ
 // 矢印（role:"skill"）でつなぐと、その AI が道具を使えるようになる。
-// 今の道具の出どころは TexoS 自身だけ（台帳 src/catalog/texos_tools.json → mcp_bridge::call_tool）。
+// 道具の出どころは2つ: TexoS 自身（台帳 texos_tools.json → mcp_bridge::call_tool）と、
+// 同じ PC の MCP サーバー（mcp_client.rs・段階2）。
 
 use crate::flow::{self, FilterSpec};
+use crate::mcp_client::{self, McpServer};
 use crate::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 
 /// 道具を使う回数（往復）の既定と上限。
 const STEPS_DEFAULT: u32 = 8;
@@ -18,14 +20,25 @@ const STEPS_MAX: u32 = 50;
 const RESULT_MAX: usize = 8000;
 /// 記録に残す引数・結果の長さ（文字）。
 const LOG_MAX: usize = 400;
+/// MCP サーバー自身の説明（instructions）を AI の指示に足す長さの上限（文字）。
+const SERVER_NOTE_MAX: usize = 2000;
 /// 文章でのやり取り（道具に非対応のモデル）で、呼び出しの行の頭に付ける印。
 const TEXT_MARK: &str = "【道具】";
+
+/// 道具の出どころ。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Origin {
+    Texos,
+    /// `card` は画面に出すスキルカードの名前、`name` はサーバーでの本当の名前。
+    Mcp { server: Arc<McpServer>, card: String, name: String },
+}
 
 /// AI に渡す道具1つ。
 #[derive(Clone, Debug)]
 pub struct Tool {
     /// AI から見える名前（TexoS の道具では台帳の名前と同じ）。
     pub name: String,
+    pub origin: Origin,
     /// 人の確認が要るか。
     pub confirm: bool,
     pub description: String,
@@ -149,14 +162,79 @@ fn inside_schema(schema: &Value) -> Value {
     s
 }
 
-/// スキルカードの設定から、AI に渡す道具一式を作る。
-pub(crate) fn build(cards: &[(String, FilterSpec)]) -> ToolSet {
+/// AI から見える名前にする。API が受けるのは英数字・_・- の 64 文字まで（MCP の名前には . や / がある）。
+/// ほかの道具とぶつかったら、番号を付けて分ける。
+fn free_name(real: &str, used: &[Tool]) -> String {
+    let base: String = real
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .take(60)
+        .collect();
+    let mut name = base.clone();
+    let mut i = 2;
+    while used.iter().any(|t| t.name == name) {
+        name = format!("{base}_{i}");
+        i += 1;
+    }
+    name
+}
+
+/// MCP サーバーのスキルカード1枚分の道具を足す。返すのは、AI の指示に足すサーバー自身の説明。
+fn add_mcp(set: &mut ToolSet, label: &str, spec: &FilterSpec, tools: &[mcp_client::McpTool]) {
+    let Some(server) = spec.mcp_server.clone().map(Arc::new) else { return };
+    let how = |n: &str| spec.mcp_use.as_ref().and_then(|m| m.get(n)).map(String::as_str);
+    for n in spec.mcp_use.iter().flatten().map(|(n, _)| n) {
+        if !tools.iter().any(|t| &t.name == n) {
+            set.notes.push(format!("スキルカード「{label}」の道具「{n}」は、今のサーバーにはありません"));
+        }
+    }
+    for t in tools {
+        // 既定は「毎回確認」。知らない値も確認にする（安全な側）。
+        let confirm = match how(&t.name) {
+            Some("off") => continue,
+            Some("auto") => false,
+            _ => true,
+        };
+        // 2枚のカードが同じサーバーの同じ道具を出したら1つにまとめ、厳しい方を採る。
+        if let Some(x) = set.tools.iter_mut().find(
+            |x| matches!(&x.origin, Origin::Mcp { server: s, name, .. } if *s == server && *name == t.name),
+        ) {
+            x.confirm |= confirm;
+            continue;
+        }
+        let name = free_name(&t.name, &set.tools);
+        set.tools.push(Tool {
+            name,
+            origin: Origin::Mcp { server: server.clone(), card: label.to_string(), name: t.name.clone() },
+            confirm,
+            description: format!("[{label}] {}", t.description),
+            parameters: t.schema.clone(),
+        });
+    }
+}
+
+/// 道具を1つ動かす（人の確認は済んでいるものとする）。
+pub(crate) fn call(root: &std::path::Path, t: &Tool, args: &Value, cancel: &AtomicBool) -> Result<String, String> {
+    match &t.origin {
+        Origin::Texos => crate::mcp_bridge::call_tool(root, &t.name, args),
+        Origin::Mcp { server, name, .. } => mcp_client::call(server, name, args, cancel),
+    }
+}
+
+/// スキルカードの設定から、AI に渡す道具一式を作る。MCP サーバーはここで起動する。
+/// 起動できない・許しが無いときは Err（道具の無い AI に、できたふりをさせない）。
+pub(crate) fn build(cards: &[(String, FilterSpec)], cancel: &AtomicBool) -> Result<ToolSet, String> {
     let mut set = ToolSet::default();
     let mut memos = Vec::new();
     let list = |o: &Option<Vec<String>>| -> Vec<String> {
         o.iter().flatten().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
     };
-    for (label, spec) in cards {
+    // TexoS の道具の名前は台帳どおりに保つため、先に入れる（ぶつかったら MCP の側に番号が付く）。
+    let is_mcp = |s: &FilterSpec| s.skill_source.as_deref() == Some("mcp");
+    for (label, spec) in cards.iter().filter(|(_, s)| !is_mcp(s)) {
+        if let Some(other) = spec.skill_source.as_deref().filter(|s| *s != "texos") {
+            return Err(format!("スキルカード「{label}」の道具の出どころ「{other}」は、この TexoS では使えません"));
+        }
         let only = list(&spec.skill_tools);
         let ask = list(&spec.skill_confirm);
         for n in only.iter().chain(&ask) {
@@ -185,23 +263,43 @@ pub(crate) fn build(cards: &[(String, FilterSpec)]) -> ToolSet {
             }
             set.tools.push(Tool {
                 name: name.to_string(),
+                origin: Origin::Texos,
                 confirm,
                 description: t["description"].as_str().unwrap_or_default().to_string(),
                 parameters: inside_schema(&t["inputSchema"]),
             });
         }
+    }
+    if !set.tools.is_empty() {
+        memos.push(crate::catalog::inside_instructions().trim().to_string());
+    }
+    for (label, spec) in cards {
+        let mut memo = Vec::new();
+        if is_mcp(spec) {
+            let server = spec
+                .mcp_server
+                .as_ref()
+                .ok_or_else(|| format!("スキルカード「{label}」に、MCP サーバーの起動方法が書かれていません"))?;
+            let c = mcp_client::connect(server, cancel).map_err(|e| format!("スキルカード「{label}」: {e}"))?;
+            add_mcp(&mut set, label, spec, &c.tools);
+            if !c.instructions.is_empty() {
+                memo.push(clip(&c.instructions, SERVER_NOTE_MAX));
+            }
+        }
         if let Some(u) = spec.skill_usage.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            memos.push(format!("【{label}】\n{u}"));
+            memo.push(u.to_string());
+        }
+        if !memo.is_empty() {
+            memos.push(format!("【{label}】\n{}", memo.join("\n")));
         }
         set.max_steps = set.max_steps.max(spec.max_tool_steps.unwrap_or(STEPS_DEFAULT).clamp(1, STEPS_MAX));
         // 1枚でも「書く」なら書く（既定は書く）。
         set.log |= spec.skill_log.as_deref() != Some("off");
     }
     if !set.tools.is_empty() {
-        let head = crate::catalog::inside_instructions().trim().to_string();
-        set.usage = std::iter::once(head).chain(memos).collect::<Vec<_>>().join("\n\n");
+        set.usage = memos.join("\n\n");
     }
-    set
+    Ok(set)
 }
 
 impl ToolSet {
@@ -433,6 +531,8 @@ pub(crate) struct PendingView {
     pub args: String,
     /// 相手のカードの名前（ID だけでは人が判断できないため）。
     pub target: Option<String>,
+    /// MCP サーバーの道具なら、そのスキルカードの名前。
+    pub from: Option<String>,
 }
 
 static PENDING: Mutex<Vec<(PendingView, mpsc::Sender<bool>)>> = Mutex::new(Vec::new());
@@ -444,6 +544,7 @@ pub(crate) fn ask_person(
     tool: &str,
     args: &Value,
     target: Option<String>,
+    from: Option<String>,
     cancel: &AtomicBool,
     show: impl FnOnce(&PendingView),
 ) -> bool {
@@ -454,6 +555,7 @@ pub(crate) fn ask_person(
         name: tool.to_string(),
         args: args.to_string(),
         target,
+        from,
     };
     PENDING.lock().unwrap().push((view.clone(), tx));
     show(&view);
@@ -490,19 +592,22 @@ mod tests {
     fn card(s: &str) -> (String, FilterSpec) {
         ("道具箱".into(), flow::parse_spec(s).unwrap())
     }
+    fn ready(c: &[(String, FilterSpec)]) -> ToolSet {
+        build(c, &AtomicBool::new(false)).unwrap()
+    }
     fn names(s: &ToolSet) -> Vec<&str> {
         s.tools.iter().map(|t| t.name.as_str()).collect()
     }
 
     #[test]
     fn level_decides_tools_and_run_always_asks() {
-        let read = build(&[card(r#"{"builtin":"skill","skill_level":"read"}"#)]);
+        let read = ready(&[card(r#"{"builtin":"skill","skill_level":"read"}"#)]);
         assert!(names(&read).contains(&"list_cards") && !names(&read).contains(&"create_note"));
-        let def = build(&[card(r#"{"builtin":"skill"}"#)]);
+        let def = ready(&[card(r#"{"builtin":"skill"}"#)]);
         assert!(names(&def).contains(&"create_note") && !names(&def).contains(&"run_card"));
         assert!(def.tools.iter().all(|t| !t.confirm));
         assert_eq!(def.max_steps, STEPS_DEFAULT);
-        let all = build(&[card(r#"{"builtin":"skill","skill_level":"all"}"#)]);
+        let all = ready(&[card(r#"{"builtin":"skill","skill_level":"all"}"#)]);
         assert!(all.tools.iter().find(|t| t.name == "run_card").unwrap().confirm);
         // 人がいない実行では、確認が要る道具だけが外れて理由が残る。
         let un = all.unattended();
@@ -513,12 +618,12 @@ mod tests {
     #[test]
     fn narrowing_confirm_and_two_cards() {
         let a = card(r#"{"builtin":"skill","skill_tools":["list_cards","nope"],"skill_usage":"先に一覧を見る"}"#);
-        let s = build(&[a.clone()]);
+        let s = ready(&[a.clone()]);
         assert_eq!(names(&s), ["list_cards"]);
         assert!(s.notes.iter().any(|n| n.contains("nope")));
         assert!(s.usage.contains("先に一覧を見る"));
         let b = card(r#"{"builtin":"skill","skill_tools":["list_cards","create_note"],"skill_confirm":["list_cards"],"max_tool_steps":3}"#);
-        let s = build(&[a, b]);
+        let s = ready(&[a, b]);
         assert_eq!(names(&s), ["list_cards", "create_note"]);
         assert!(s.tools[0].confirm, "厳しい方を採る");
         assert_eq!(s.max_steps, STEPS_DEFAULT);
@@ -526,7 +631,7 @@ mod tests {
 
     #[test]
     fn project_is_hidden_from_the_model() {
-        let s = build(&[card(r#"{"builtin":"skill","skill_level":"all"}"#)]);
+        let s = ready(&[card(r#"{"builtin":"skill","skill_level":"all"}"#)]);
         for t in &s.tools {
             // null が入ると LM Studio が 400 で断る（2026-12-23 実機）。
             assert!(t.parameters.get("required").is_none_or(Value::is_array), "{}: {}", t.name, t.parameters);
@@ -549,7 +654,7 @@ mod tests {
     }
 
     fn drive(native: bool, ollama: bool, turns: Vec<Turn>, max: u32) -> (Turn, Vec<Value>, Vec<ToolLog>, Vec<bool>) {
-        let mut set = build(&[card(r#"{"builtin":"skill"}"#)]);
+        let mut set = ready(&[card(r#"{"builtin":"skill"}"#)]);
         set.max_steps = max;
         let mut msgs = vec![json!({ "role": "user", "content": "q" })];
         let (mut log, mut with_tools) = (vec![], vec![]);
@@ -609,15 +714,47 @@ mod tests {
     #[test]
     fn person_can_allow_refuse_or_cancel() {
         for allow in [true, false] {
-            let got = ask_person("c", "run_card", &json!({}), Some("集計".into()), &AtomicBool::new(false), |v| {
+            let got = ask_person("c", "run_card", &json!({}), Some("集計".into()), None, &AtomicBool::new(false), |v| {
                 let p = ai_tool_pending("c".into()).unwrap();
                 assert_eq!((p.seq, p.target.as_deref()), (v.seq, Some("集計")));
                 ai_tool_answer(v.seq, allow);
             });
             assert_eq!(got, allow);
         }
-        assert!(!ask_person("c2", "run_card", &json!({}), None, &AtomicBool::new(true), |_| {}));
+        assert!(!ask_person("c2", "run_card", &json!({}), None, None, &AtomicBool::new(true), |_| {}));
         assert!(ai_tool_pending("c2".into()).is_none());
+    }
+
+    /// MCP の道具: 既定は確認・名前の衝突は番号・TexoS の名前は変えない・同じ道具は厳しい方。
+    #[test]
+    fn mcp_tools_join_the_set() {
+        let tool = |n: &str| mcp_client::McpTool {
+            name: n.into(), description: "d".into(), schema: json!({ "type": "object", "properties": {} }), read_only: true,
+        };
+        let tools = [tool("list_cards"), tool("scene.get"), tool("scene/get"), tool("skip")];
+        let mk = |u: &str| {
+            card(&format!(r#"{{"builtin":"skill","skill_source":"mcp","mcp_server":{{"command":"x"}},"mcp_use":{u}}}"#)).1
+        };
+        let mut s = ready(&[card(r#"{"builtin":"skill","skill_tools":["list_cards"]}"#)]);
+        add_mcp(&mut s, "箱", &mk(r#"{"scene.get":"auto","skip":"off","gone":"auto","scene/get":"へん"}"#), &tools);
+        assert_eq!(names(&s), ["list_cards", "list_cards_2", "scene_get", "scene_get_2"]);
+        assert_eq!(s.tools.iter().map(|t| t.confirm).collect::<Vec<_>>(), [false, true, false, true]);
+        assert!(matches!(&s.tools[3].origin, Origin::Mcp { name, card, .. } if name == "scene/get" && card == "箱"));
+        assert!(s.notes.iter().any(|n| n.contains("gone")));
+        add_mcp(&mut s, "箱2", &mk("{}"), &tools);
+        assert_eq!(names(&s), ["list_cards", "list_cards_2", "scene_get", "scene_get_2", "skip"]);
+        assert!(s.tools[2].confirm, "2枚目が確認なら確認");
+        assert!(names(&s.unattended()) == ["list_cards"]);
+    }
+
+    #[test]
+    fn unknown_source_and_untrusted_server_stop_the_run() {
+        let e = |s: &str| build(&[card(s)], &AtomicBool::new(false)).unwrap_err();
+        assert!(e(r#"{"builtin":"skill","skill_source":"http"}"#).contains("使えません"));
+        assert!(e(r#"{"builtin":"skill","skill_source":"mcp"}"#).contains("起動方法"));
+        let m = e(r#"{"builtin":"skill","skill_source":"mcp","mcp_server":{"command":"uvx","args":["zzz"]}}"#);
+        assert!(m.contains("許可されていません") && m.contains("uvx zzz") && m.contains("道具箱"), "{m}");
+        assert!(flow::check_before_save(r#"{"builtin":"skill","mcp_server":{"command":"x","env":{"API_KEY":"abc"}}}"#).is_err());
     }
 
     /// 矢印: スキル → AI には役割 skill が付き、AI は道具として集める。AI 以外へはふつうの矢印のまま。
@@ -661,7 +798,7 @@ mod tests {
         )
         .unwrap();
         let level = std::env::var("SKILL_LEVEL").unwrap_or_else(|_| "write".into());
-        spec.toolset = Some(std::sync::Arc::new(build(&[card(
+        spec.toolset = Some(std::sync::Arc::new(ready(&[card(
             &json!({ "builtin": "skill", "skill_level": level }).to_string(),
         )])));
         let mut rec = None;

@@ -134,7 +134,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
   >([]); // v1.4.4 接続資料（kind: image|text|other）
   // V2.4 スキルカード: このターンで使った道具と、人の確認を待っている道具。
   const [tools, setTools] = useState<{ name: string; args: string; state: "run" | "done" | "error" }[]>([]);
-  const [asking, setAsking] = useState<{ seq: number; name: string; args: string; target?: string | null } | null>(null);
+  const [asking, setAsking] = useState<{ seq: number; name: string; args: string; target?: string | null; from?: string | null } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // v1.8.9 抜粋の書き出し: 吹き出しのチェック（履歴の何番目か）と「You:/AI: 見出しを付ける」。
   // 選択はパネルを閉じれば消える（書き出した MD が残る）。見出しの有無だけ覚えておく。
@@ -187,7 +187,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
 
   // V2.4 確認を待っている間にパネルを閉じて開き直しても、確認を出し直す。
   useEffect(() => {
-    invoke<{ seq: number; name: string; args: string; target?: string | null } | null>("ai_tool_pending", { id: objId })
+    invoke<{ seq: number; name: string; args: string; target?: string | null; from?: string | null } | null>("ai_tool_pending", { id: objId })
       .then((p) => {
         if (!p) return;
         setAsking(p);
@@ -220,13 +220,13 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
       if (e.payload.thinking) setThinking((prev) => (prev ?? "") + e.payload.delta);
       else setStreaming((prev) => (prev ?? "") + e.payload.delta);
     }).then(keep);
-    listen<{ id: string; state: "confirm" | "run" | "done" | "error"; seq: number; name: string; args: string; target?: string | null }>(
+    listen<{ id: string; state: "confirm" | "run" | "done" | "error"; seq: number; name: string; args: string; target?: string | null; from?: string | null }>(
       "ai-chat-tool",
       (e) => {
         if (e.payload.id !== objId) return;
-        const { state, seq, name, args, target } = e.payload;
+        const { state, seq, name, args, target, from } = e.payload;
         if (state === "confirm") {
-          setAsking({ seq, name, args, target });
+          setAsking({ seq, name, args, target, from });
           return;
         }
         setAsking(null);
@@ -582,7 +582,9 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
           <div style={{ border: "1px solid #b08a3a", borderRadius: 6, padding: 8, fontSize: 12, color: "var(--panel-text, #d6e8dd)" }}>
             <div style={{ marginBottom: 4 }}>
               <IconText icon="puzzle" gap={4}>
-                {asking.name === "run_card"
+                {asking.from
+                  ? `AI が「${asking.from}」の道具を使おうとしています: ${asking.name}`
+                  : asking.name === "run_card"
                   ? `AI がカードを実行しようとしています: ${asking.target ?? "（見つからないカード）"}`
                   : `AI がこの道具を使おうとしています: ${asking.name}${asking.target ? `（${asking.target}）` : ""}`}
               </IconText>

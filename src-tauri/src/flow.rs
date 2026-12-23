@@ -328,10 +328,15 @@ pub struct FilterSpec {
     #[serde(default)]
     pub emit_mid: Option<String>,
     // --- V2.4 段階1: スキルカード（builtin:"skill"）---
-    /// 道具の出どころ。今は "texos"（TexoS 自身）だけ。段階2で同じ PC の MCP サーバーを足す。
+    /// 道具の出どころ: "texos"（TexoS 自身・既定）| "mcp"（同じ PC の MCP サーバー）。
     #[serde(default)]
-    #[allow(dead_code)]
     pub skill_source: Option<String>,
+    /// "mcp" のときの、サーバーの起動方法（mcp.json の1件と同じ形）。
+    #[serde(default)]
+    pub mcp_server: Option<crate::mcp_client::McpServer>,
+    /// "mcp" の道具ごとの使い方: "auto"（確認しない）| "off"（渡さない）。無ければ毎回確認する。
+    #[serde(default)]
+    pub mcp_use: Option<std::collections::BTreeMap<String, String>>,
     /// できること: "read" | "write"（既定）| "all"。
     #[serde(default)]
     pub skill_level: Option<String>,
@@ -582,6 +587,14 @@ pub fn resolve_program(
 
 pub fn parse_spec(json: &str) -> Result<FilterSpec, String> {
     serde_json::from_str(json).map_err(|e| format!("フィルタ定義(JSON)が不正です: {e}"))
+}
+
+/// カードへ保存する前の検査（読み込みでは行わない＝古いカードが開けなくなるのを防ぐ）。
+pub(crate) fn check_before_save(json: &str) -> Result<(), String> {
+    match parse_spec(json)?.mcp_server {
+        Some(s) => s.check(),
+        None => Ok(()),
+    }
 }
 
 /// 接続時型チェック。front 側 model.ts の mimeMatches と同じ規則を保つこと:
@@ -2161,7 +2174,7 @@ const MAX_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
 /// プロセスをツリーごと止める。Windows は cmd /C 経由で起動しているため
 /// child.kill() では cmd だけが死に実体の孫プロセスが残る — taskkill /T で根こそぎ。
 #[cfg(windows)]
-fn kill_tree(child: &mut std::process::Child) {
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("taskkill")
         .args(["/F", "/T", "/PID", &child.id().to_string()])
@@ -2170,7 +2183,7 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 #[cfg(not(windows))]
-fn kill_tree(child: &mut std::process::Child) {
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     let _ = child.kill();
     let _ = child.wait();
 }

@@ -43,7 +43,7 @@ pub(crate) fn create_filter_in(
     if ops::is_op_spec(&spec) {
         return ops::create_op_card_in(p, label, spec, x, y);
     }
-    flow::parse_spec(&spec)?; // 保存前に検証（壊れたJSONをDBに入れない）
+    flow::check_before_save(&spec)?; // 保存前に検証（壊れたJSONをDBに入れない）
     // sentinel real body (URLカードと同じ方式: 全フィルタカードで共有)
     let real_id = "filter:sentinel".to_string();
     p.conn
@@ -310,7 +310,7 @@ pub(crate) fn list_filter_library(state: State<AppState>) -> Result<Vec<LibFilte
 /// フィルタ設定に名前を付けてライブラリへ登録。同名は上書き。
 #[tauri::command]
 pub(crate) fn save_filter_library(name: String, spec: String, state: State<AppState>) -> Result<(), String> {
-    flow::parse_spec(&spec)?; // 壊れた定義を登録しない
+    flow::check_before_save(&spec)?; // 壊れた定義を登録しない
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("フィルタ名を入力してください".into());
@@ -512,7 +512,7 @@ pub(crate) fn update_filter_in(p: &Project, id: &str, spec: &str) -> Result<(), 
     if ops::is_op_spec(spec) {
         return ops::update_op_card_in(p, id, spec);
     }
-    flow::parse_spec(spec)?;
+    flow::check_before_save(spec)?;
     let n = p
         .conn
         .execute(

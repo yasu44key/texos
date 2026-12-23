@@ -2,6 +2,7 @@ import { IconText } from "./icons";
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CATALOG, OP_CARDS } from "../catalog";
+import { McpServerField, type McpServer, type McpUse } from "./McpServerField";
 
 // v1.4.29 ⑤: ビルトインフィルタの設定ダイアログ。
 // 従来の JSON 直編集（小さなプロンプト窓）を廃し、builtin 種別ごとのパラメータスキーマから
@@ -12,7 +13,8 @@ import { CATALOG, OP_CARDS } from "../catalog";
 // v1.8.3: "dir" = フォルダ欄（テキスト＋「参照」ボタン）。プロジェクト内を選んだら
 // **相対パスとして保存**する（絶対パスを DB に焼き込まない＝プロジェクトの可搬性）。
 // V2.4: "textarea" = 複数行の文章（スキルカードの使い方など）。
-type FieldType = "text" | "number" | "select" | "dir" | "textarea";
+// "mcp_server" = MCP サーバーの起動方法。道具ごとの使い方（mcp_use）も一緒に扱う。
+type FieldType = "text" | "number" | "select" | "dir" | "textarea" | "mcp_server";
 
 interface FieldSchema {
   key: string;
@@ -34,6 +36,8 @@ interface FieldSchema {
   float?: boolean;
   /** v1.5.4 WS-P2: カンマ区切りの値を文字列配列として保存する（例 events）。 */
   asList?: boolean;
+  /** V2.4: この項目がこの値のときだけ出す（出ていない欄のキーは保存しない）。 */
+  showIf?: { key: string; value: string };
 }
 
 interface BuiltinSchema {
@@ -85,6 +89,10 @@ function initVals(schema: BuiltinSchema | undefined, base: Record<string, unknow
     if (typeof cur === "string" || typeof cur === "number") v[f.key] = String(cur);
     // v1.5.4 WS-P2: 配列値（events 等）はカンマ区切りへ（asList の往復）。
     else if (Array.isArray(cur)) v[f.key] = cur.join(",");
+    else if (f.type === "mcp_server") {
+      v[f.key] = JSON.stringify(cur ?? { command: "" });
+      v.mcp_use = JSON.stringify(base.mcp_use ?? {});
+    }
     else if (f.default !== undefined) v[f.key] = String(f.default);
     else v[f.key] = "";
   }
@@ -122,6 +130,8 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
 
   const setVal = (k: string, val: string) => setVals((prev) => ({ ...prev, [k]: val }));
 
+  const shown = (f: FieldSchema) => !f.showIf || vals[f.showIf.key] === f.showIf.value;
+
   // v1.8.3: フォルダ参照。プロジェクト配下を選んだときは相対パスに畳んで保存する
   // （＝プロジェクトごと移動・配布しても壊れない。プロジェクト自身なら空欄＝既定）。
   const pickDir = async (k: string) => {
@@ -138,7 +148,13 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
       : { ...base, builtin, ...schema.fixed };
     for (const f of schema.fields) {
       const raw = (vals[f.key] ?? "").trim();
-      if (f.asList) {
+      if (!shown(f)) {
+        delete spec[f.key];
+        if (f.type === "mcp_server") delete spec.mcp_use;
+      } else if (f.type === "mcp_server") {
+        spec[f.key] = JSON.parse(raw);
+        spec.mcp_use = JSON.parse(vals.mcp_use);
+      } else if (f.asList) {
         // カンマ区切り → 文字列配列（events 等）。空欄はキーごと省く。
         const list = raw.split(",").map((s) => s.trim()).filter(Boolean);
         if (list.length) spec[f.key] = list;
@@ -316,7 +332,7 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
             </div>
           </div>
         ) : (
-          schema.fields.map((f) => (
+          schema.fields.filter(shown).map((f) => (
             <div key={f.key}>
               {row(
                 f.label,
@@ -328,6 +344,13 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
                       </option>
                     ))}
                   </select>
+                ) : f.type === "mcp_server" ? (
+                  <McpServerField
+                    server={JSON.parse(vals[f.key]) as McpServer}
+                    use={JSON.parse(vals.mcp_use) as McpUse}
+                    onServer={(s) => setVal(f.key, JSON.stringify(s))}
+                    onUse={(u) => setVal("mcp_use", JSON.stringify(u))}
+                  />
                 ) : f.type === "textarea" ? (
                   <textarea
                     style={{ ...inputStyle(), minHeight: 84, resize: "vertical", lineHeight: 1.5, fontFamily: "inherit" }}
@@ -360,7 +383,8 @@ export function BuiltinFilterDialog({ builtin, initialLabel, initialSpec, onSave
                     onChange={(e) => setVal(f.key, e.target.value)}
                     placeholder={f.placeholder}
                   />
-                )
+                ),
+                f.type === "mcp_server"
               )}
               {f.hint && (
                 <div style={{ fontSize: 11, color: "var(--panel-muted, #8a93a8)", margin: "-4px 0 10px 92px" }}>
@@ -406,10 +430,10 @@ export function relativizeToProject(dir: string, root?: string | null): string {
   return rest || "";
 }
 
-function row(label: string, field: React.ReactNode) {
+function row(label: string, field: React.ReactNode, top = false) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-      <div style={{ width: 82, flex: "none", textAlign: "right", color: "var(--panel-muted, #aeb8cc)", fontSize: 12 }}>
+    <div style={{ display: "flex", alignItems: top ? "flex-start" : "center", gap: 10, marginBottom: 10 }}>
+      <div style={{ width: 82, flex: "none", textAlign: "right", paddingTop: top ? 7 : 0, color: "var(--panel-muted, #aeb8cc)", fontSize: 12 }}>
         {label}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>{field}</div>

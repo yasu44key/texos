@@ -226,7 +226,7 @@ pub(crate) fn execute_node(
                 if t.confirm {
                     return Err("この道具は人の確認が要るため、フローの中では使えません".into());
                 }
-                crate::mcp_bridge::call_tool(root, &t.name, a)
+                crate::skill::call(root, t, a, cancel)
             };
             let res = flow::run_ai_tools(spec, inputs[0].0, cancel, &mut rec, &mut exec);
             if let Some(r) = rec {
@@ -1339,7 +1339,7 @@ pub(crate) fn eval_filter(
     let spec = if skills.is_empty() {
         spec
     } else if spec.node_kind() == flow::NodeKind::Ai {
-        let set = crate::skill::build(&skills).unattended();
+        let set = crate::skill::build(&skills, &job.cancel)?.unattended();
         let names: Vec<&str> = set.tools.iter().map(|t| t.name.as_str()).collect();
         job.trace.note(fid, "渡した道具", &names.join("・"));
         let mut s = spec.clone();

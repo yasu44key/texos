@@ -701,6 +701,7 @@ mod rag;
 mod agent;
 // v1.11: MCP 接続（AIエージェントからの操作口・ローカル IPC）。crate::mcp_bridge:: で参照。
 mod mcp_bridge;
+mod mcp_client;
 // 新規プロジェクトの初期カード。crate::starter:: で参照（入口は project::create_new_project_at）。
 mod starter;
 // v2.1 編集権と「表示のみ」
@@ -770,6 +771,7 @@ pub fn run() {
             editlock::start(app.handle().clone());
             // v1.11 MCP 接続: 設定でオンのときだけローカル IPC の口を開く（既定オフ）。
             mcp_bridge::init(app.handle().clone());
+            mcp_client::init(&app.state::<AppState>().app_data);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -889,6 +891,9 @@ pub fn run() {
             ai_chat_send,
             skill::ai_tool_answer,
             skill::ai_tool_pending,
+            mcp_client::mcp_server_probe,
+            mcp_client::mcp_server_presets,
+            mcp_client::mcp_server_parse,
             ai_chat_history,
             ai_chat_export,
             ai_context_labels,
@@ -1007,6 +1012,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 let state: tauri::State<AppState> = app.state();
                 editlock::release(state.inner());
+                mcp_client::stop_all();
             }
         });
 }

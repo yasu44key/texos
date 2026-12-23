@@ -568,6 +568,8 @@ struct ChatToolEvent {
     args: String,
     /// 確認するときの、相手のカードの名前。
     target: Option<String>,
+    /// MCP サーバーの道具なら、そのスキルカードの名前。
+    from: Option<String>,
 }
 
 /// AI 対話カードが道具を1つ使う。確認の要るものは、パネルで人が許すまで待つ。
@@ -583,11 +585,15 @@ fn run_chat_tool(
     t: &crate::skill::Tool,
     args: &serde_json::Value,
 ) -> Result<String, String> {
-    let target = t.confirm.then(|| crate::mcp_bridge::target_label(root, args)).flatten();
+    let from = match &t.origin {
+        crate::skill::Origin::Texos => None,
+        crate::skill::Origin::Mcp { card, .. } => Some(card.clone()),
+    };
+    let target = (t.confirm && from.is_none()).then(|| crate::mcp_bridge::target_label(root, args)).flatten();
     let show = |st: &'static str, seq: u64| {
         let _ = app.emit(
             "ai-chat-tool",
-            ChatToolEvent { id: id.into(), state: st, seq, name: t.name.clone(), args: args.to_string(), target: target.clone() },
+            ChatToolEvent { id: id.into(), state: st, seq, name: t.name.clone(), args: args.to_string(), target: target.clone(), from: from.clone() },
         );
     };
     if t.confirm {
@@ -595,15 +601,15 @@ fn run_chat_tool(
         *permit = None;
     }
     let out = if t.confirm
-        && !crate::skill::ask_person(id, &t.name, args, target.clone(), &job.cancel, |v| show("confirm", v.seq))
+        && !crate::skill::ask_person(id, &t.name, args, target.clone(), from.clone(), &job.cancel, |v| show("confirm", v.seq))
     {
         Err("人がこの道具を使うことを断りました。同じ道具を頼み直さず、別の方法を考えるか、できなかったと伝えてください".to_string())
     } else {
         show("run", 0);
-        if t.name == "run_card" {
+        if from.is_none() && t.name == "run_card" {
             crate::mcp_bridge::run_card_and_wait(root, args, &job.cancel)
         } else {
-            crate::mcp_bridge::call_tool(root, &t.name, args)
+            crate::skill::call(root, t, args, &job.cancel)
         }
     };
     show(if out.is_ok() { "done" } else { "error" }, 0);
@@ -641,7 +647,7 @@ fn ai_chat_send_inner(
     let skills = crate::skill::connected(&jp, &id);
     let mut spec = spec.clone();
     if !skills.is_empty() {
-        spec.toolset = Some(std::sync::Arc::new(crate::skill::build(&skills)));
+        spec.toolset = Some(std::sync::Arc::new(crate::skill::build(&skills, &job.cancel)?));
     }
     let spec = &spec;
 

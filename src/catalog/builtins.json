@@ -1033,13 +1033,40 @@
       },
       "dialog": {
         "title": "スキル（AI に道具を持たせる）",
-        "fixed": {
-          "skill_source": "texos"
-        },
-        "note": "AI カード（変換・対話）へ矢印でつなぐと、その AI が TexoS を操作できるようになります（カードの一覧を見る・付箋を作る・矢印を引く など）。\nこの矢印は入力に数えません。何枚でもつなげます。\nカードやフローの「実行」は、毎回あなたに確認してから使います。確認はチャットのパネルに出るので、AI 対話カードでだけ使えます（フローの中の AI カードには渡しません）。\n道具を使えるモデル（能力に「ツール」があるもの）が向いています。無いモデルには文章でのやり取りで渡します。",
+        "fixed": {},
+        "note": "AI カード（変換・対話）へ矢印でつなぐと、その AI が、TexoS 自身や、この PC の他のアプリ（MCP サーバー）を操作できるようになります。\nこの矢印は入力に数えません。何枚でもつなげます。\n確認が要る道具は、使う前に毎回あなたに尋ねます。確認はチャットのパネルに出るので、AI 対話カードでだけ使えます（フローの中の AI カードには渡しません）。\n道具を使えるモデル（能力に「ツール」があるもの）が向いています。無いモデルには文章でのやり取りで渡します。",
         "fields": [
           {
+            "key": "skill_source",
+            "label": "道具の出どころ",
+            "type": "select",
+            "default": "texos",
+            "options": [
+              {
+                "value": "texos",
+                "label": "TexoS 自身"
+              },
+              {
+                "value": "mcp",
+                "label": "この PC の他のアプリ（MCP サーバー）"
+              }
+            ]
+          },
+          {
+            "key": "mcp_server",
+            "label": "サーバー",
+            "type": "mcp_server",
+            "showIf": {
+              "key": "skill_source",
+              "value": "mcp"
+            }
+          },
+          {
             "key": "skill_level",
+            "showIf": {
+              "key": "skill_source",
+              "value": "texos"
+            },
             "label": "できること",
             "type": "select",
             "default": "write",
@@ -1069,6 +1096,10 @@
           },
           {
             "key": "skill_tools",
+            "showIf": {
+              "key": "skill_source",
+              "value": "texos"
+            },
             "label": "道具を絞る",
             "type": "text",
             "asList": true,
@@ -1078,6 +1109,10 @@
           },
           {
             "key": "skill_confirm",
+            "showIf": {
+              "key": "skill_source",
+              "value": "texos"
+            },
             "label": "確認する道具",
             "type": "text",
             "asList": true,
@@ -1117,7 +1152,7 @@
       "menu": {
         "section": "ai",
         "label": "スキル（AI に道具を持たせる）...",
-        "hint": "AI カードへつなぐと、その AI が TexoS のカードを見たり、付箋やカードを作ったりできるようになります。どこまで許すかと、使い方のメモをこのカードに書きます。"
+        "hint": "AI カードへつなぐと、その AI が TexoS のカードを見たり作ったり、この PC の他のアプリ（MCP サーバー）を操作したりできるようになります。どこまで許すかと、使い方のメモをこのカードに書きます。"
       }
     },
     {

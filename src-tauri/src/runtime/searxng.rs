@@ -382,7 +382,7 @@ fn pick_port() -> Result<u16, String> {
 /// venv の python.exe は中継で、実体は孫。中継自身が「中継が死ねば子も死ぬ」Job を持つので、
 /// 中継をこの Job に入れれば木ごと片付く（計画書 §5）。
 #[cfg(windows)]
-fn bind_to_texos_lifetime(child: &std::process::Child) {
+pub(crate) fn bind_to_texos_lifetime(child: &std::process::Child) {
     use std::os::windows::io::AsRawHandle;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HANDLE;
@@ -418,7 +418,7 @@ fn bind_to_texos_lifetime(child: &std::process::Child) {
     }
 }
 #[cfg(not(windows))]
-fn bind_to_texos_lifetime(_child: &std::process::Child) {}
+pub(crate) fn bind_to_texos_lifetime(_child: &std::process::Child) {}
 
 fn log_tail(app_data: &Path, n: usize) -> String {
     let s = std::fs::read_to_string(log_path(app_data)).unwrap_or_default();
