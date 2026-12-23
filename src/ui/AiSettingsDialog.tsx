@@ -1,6 +1,7 @@
 import { AI_SERVERS, DEFAULT_MODEL, aiServer, serverTip, type Server } from "../aiServers";
 import { Icon, IconText } from "./icons";
 import { AiAccessField } from "./AiAccess";
+import { AiConnections, type Conn } from "./AiConnections";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SpecInfo } from "./T2iSetupDialog";
@@ -131,13 +132,30 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
   // サーバーを替えたら、宛先も新しいサーバーの既定に切り替えて欄に見せる（2026-10-24 ユーザー:
   // Strata の 8080 を入れたまま Ollama に替えると宛先が残った）。この画面で一度使ったサーバーへ戻したときは、
   // そのサーバーで使っていた宛先（遠隔・別ポート）を戻す＝手で入れた宛先を失わない。
-  const endpointMemo = useRef<Partial<Record<Server, string>>>({});
+  // モデルも一緒に戻す（前のサーバーのモデル名を、別のサーバーへ持ち越さない）。
+  const endpointMemo = useRef<Partial<Record<Server, { endpoint: string; model: string }>>>({});
   const changeServer = (next: Server) => {
     if (next === provider) return;
-    endpointMemo.current[provider] = endpoint;
-    setProvider(next);
-    setEndpoint(endpointMemo.current[next] || aiServer(next).endpoint);
+    endpointMemo.current[provider] = { endpoint, model };
+    const was = endpointMemo.current[next];
+    moveTo(next, was?.endpoint || aiServer(next).endpoint, was ? was.model : (aiServer(next).default_model ?? ""));
   };
+  // 一覧から選んだ接続先へ。モデルは、そこで最後に使えたもの。
+  const pickConn = (c: Conn) => {
+    if (c.provider !== provider) endpointMemo.current[provider] = { endpoint, model };
+    moveTo(c.provider, c.endpoint, c.last_model || (aiServer(c.provider).default_model ?? ""));
+  };
+  const moveTo = (p: Server, ep: string, m: string) => {
+    setProvider(p);
+    setEndpoint(ep);
+    setModel(m);
+    setCatalog([]);
+    setThinkAdjusted(null);
+    setMoved((n) => n + 1);
+  };
+  const [moved, setMoved] = useState(0);
+  const [connTick, setConnTick] = useState(0);
+  const [accessTick, setAccessTick] = useState(0);
   const [model, setModel] = useState(s(K("model"), DEFAULT_MODEL));
   const [system, setSystem] = useState(s("system"));
   const [temperature, setTemperature] = useState(
@@ -211,6 +229,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
         if (t !== fetchTurn.current) return;
         setCatalog(list);
         setModelsState("idle");
+        setConnTick((n) => n + 1);
       })
       .catch((e) => {
         if (t !== fetchTurn.current) return;
@@ -251,7 +270,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
   useEffect(() => {
     fetchModels();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider]);
+  }, [provider, moved]);
 
   const endpointPlaceholder = `空欄 = ${aiServer(provider).endpoint}${
     provider === "openai" ? "（/v1 まで含むURLを指定）" : ""
@@ -441,6 +460,17 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
         )}
 
         {row(
+          "接続先",
+          <AiConnections
+            provider={provider}
+            endpoint={endpoint}
+            tick={connTick}
+            onPick={pickConn}
+            onEdited={() => setAccessTick((n) => n + 1)}
+          />
+        )}
+
+        {row(
           "サーバー",
           <div>
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
@@ -479,7 +509,16 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
 
         {row(
           "API キー",
-          <AiAccessField provider={provider} endpoint={endpoint} voice={isVoice} onChanged={fetchModels} />
+          <AiAccessField
+            key={accessTick}
+            provider={provider}
+            endpoint={endpoint}
+            voice={isVoice}
+            onChanged={() => {
+              setConnTick((n) => n + 1);
+              fetchModels();
+            }}
+          />
         )}
 
         {setupHint(provider)}
@@ -492,7 +531,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                 style={{ ...inp(), flex: 1 }}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder={aiServer(provider).default_model ?? "例: gemma-4-e4b-it"}
+                placeholder={aiServer(provider).default_model ?? (models[0] ? `空欄 = ${models[0]}` : "「候補▼」から選んでください")}
                 title={
                   provider === "ollama"
                     ? "Ollama のモデルタグ（例: gemma3:latest / qwen2.5:3b）"

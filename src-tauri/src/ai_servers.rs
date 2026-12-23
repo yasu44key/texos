@@ -21,11 +21,14 @@ pub(crate) struct Server {
     pub default_model: String,
     /// つながらないときの案内。
     pub connect_hint: String,
+    label: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct Preset {
     name: String,
+    label: String,
+    provider: String,
     endpoint: String,
 }
 
@@ -72,6 +75,13 @@ fn tidy(wire: &str, url: &str) -> String {
         e = r.trim_end_matches('/');
     }
     e.to_string()
+}
+
+/// 接続先の一覧に最初から出す候補（名前・種類・URL）。汎用の openai は URL を人が決めるので出さない。
+pub(crate) fn candidates() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    let c = catalog();
+    let own = c.servers.iter().filter(|s| s.name != "openai").map(|s| (s.label.as_str(), s.name.as_str(), s.endpoint.as_str()));
+    own.chain(c.presets.iter().map(|p| (p.label.as_str(), p.provider.as_str(), p.endpoint.as_str())))
 }
 
 /// モデルが空欄のときの既定（Ollama のモデル名）。

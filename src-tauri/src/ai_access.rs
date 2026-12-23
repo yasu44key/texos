@@ -48,6 +48,10 @@ fn key_of(id: &str) -> Option<Key> {
     KEYS.lock().unwrap().get(id).cloned()
 }
 
+pub(crate) fn drop_key(id: &str) {
+    KEYS.lock().unwrap().remove(id);
+}
+
 pub(crate) fn any_key() -> bool {
     !KEYS.lock().unwrap().is_empty()
 }
@@ -60,8 +64,8 @@ pub(crate) fn hide_keys(text: &str) -> String {
 // --- 印のファイル -----------------------------------------------------------------------------
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-struct Mark {
-    endpoint: String,
+pub(crate) struct Mark {
+    pub(crate) endpoint: String,
     /// 外のサーバーへ送ることを、人が許した。
     #[serde(default)]
     allowed: bool,
@@ -73,10 +77,29 @@ struct Mark {
     rest: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
-struct Marks {
+/// つながった・足した接続先（ai_conns.rs）。許しは URL だけで決まるが、こちらは種類と URL の組で1件。
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub(crate) struct Saved {
+    pub provider: String,
+    pub endpoint: String,
     #[serde(default)]
-    connections: Vec<Mark>,
+    pub label: String,
+    #[serde(default)]
+    pub last_ok: String,
+    #[serde(default)]
+    pub last_model: String,
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub(crate) struct Marks {
+    #[serde(default)]
+    pub(crate) connections: Vec<Mark>,
+    #[serde(default)]
+    pub(crate) saved: Vec<Saved>,
+    #[serde(flatten)]
+    pub(crate) rest: serde_json::Map<String, serde_json::Value>,
 }
 
 static APP: OnceLock<(tauri::AppHandle, PathBuf)> = OnceLock::new();
@@ -86,7 +109,7 @@ pub(crate) fn init(app: tauri::AppHandle, app_data: &Path) {
     let _ = APP.set((app, app_data.to_path_buf()));
 }
 
-fn read(dir: &Path) -> Result<Marks, String> {
+pub(crate) fn read(dir: &Path) -> Result<Marks, String> {
     match std::fs::read_to_string(dir.join("ai_connections.json")) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("接続先の記録（ai_connections.json）を読めません: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Marks::default()),
@@ -94,23 +117,20 @@ fn read(dir: &Path) -> Result<Marks, String> {
     }
 }
 
-fn mark_in(dir: &Path, id: &str) -> Mark {
-    // 読めないときは「許していない」に倒す。
-    read(dir).unwrap_or_default().connections.into_iter().find(|m| m.endpoint == id).unwrap_or_default()
+fn find(all: &Marks, id: &str) -> Mark {
+    all.connections.iter().find(|m| m.endpoint == id).cloned().unwrap_or_default()
 }
 
-fn set_mark_in(dir: &Path, id: &str, f: impl FnOnce(&mut Mark)) -> Result<(), String> {
+fn mark_in(dir: &Path, id: &str) -> Mark {
+    // 読めないときは「許していない」に倒す。
+    find(&read(dir).unwrap_or_default(), id)
+}
+
+/// 読んで、直して、書く。f が Err なら書かない。
+pub(crate) fn update(dir: &Path, f: impl FnOnce(&mut Marks) -> Result<(), String>) -> Result<(), String> {
     let _g = FILE_LOCK.lock().unwrap();
     let mut all = read(dir)?;
-    let i = all.connections.iter().position(|m| m.endpoint == id).unwrap_or_else(|| {
-        all.connections.push(Mark { endpoint: id.into(), ..Mark::default() });
-        all.connections.len() - 1
-    });
-    f(&mut all.connections[i]);
-    let m = &all.connections[i];
-    if !m.allowed && !m.auth && m.rest.is_empty() {
-        all.connections.remove(i);
-    }
+    f(&mut all)?;
     let t = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
     // 途中で落ちても空のファイルが残らないよう、書いてから入れ替える。
     let tmp = dir.join("ai_connections.json.tmp");
@@ -119,7 +139,22 @@ fn set_mark_in(dir: &Path, id: &str, f: impl FnOnce(&mut Mark)) -> Result<(), St
         .map_err(|e| format!("接続先の記録を書けません: {e}"))
 }
 
-fn dir() -> Option<&'static Path> {
+fn set_mark_in(dir: &Path, id: &str, f: impl FnOnce(&mut Mark)) -> Result<(), String> {
+    update(dir, |all| {
+        let i = all.connections.iter().position(|m| m.endpoint == id).unwrap_or_else(|| {
+            all.connections.push(Mark { endpoint: id.into(), ..Mark::default() });
+            all.connections.len() - 1
+        });
+        f(&mut all.connections[i]);
+        let m = &all.connections[i];
+        if !m.allowed && !m.auth && m.rest.is_empty() {
+            all.connections.remove(i);
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn dir() -> Option<&'static Path> {
     APP.get().map(|(_, d)| d.as_path())
 }
 
@@ -192,6 +227,32 @@ fn decide(u: &reqwest::Url, m: &Mark, key: Option<Key>) -> Result<Option<Key>, S
         }
         None if m.auth => Err(Stop::Key(format!("{host}: {NO_KEY}"))),
         k => Ok(k),
+    }
+}
+
+/// キーが要ると分かっているのに、入っていない。
+pub(crate) fn lacks_key(conn: &str) -> bool {
+    matches!(gate(conn), Err(Stop::Key(_)))
+}
+
+/// 一覧に出す事実。
+pub(crate) struct Facts {
+    pub host_port: String,
+    pub outside: bool,
+    pub allowed: bool,
+    pub auth: bool,
+    pub has_key: bool,
+}
+
+pub(crate) fn facts(all: &Marks, id: &str) -> Facts {
+    let u = reqwest::Url::parse(id).ok();
+    let m = find(all, id);
+    Facts {
+        host_port: u.as_ref().and_then(|u| Some((u.host_str()?, u.port()))).map(|(h, p)| p.map_or(h.to_string(), |p| format!("{h}:{p}"))).unwrap_or_else(|| id.into()),
+        outside: !u.as_ref().is_some_and(inside),
+        allowed: m.allowed,
+        auth: m.auth,
+        has_key: key_of(id).is_some(),
     }
 }
 

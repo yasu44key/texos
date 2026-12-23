@@ -777,7 +777,7 @@ pub(crate) fn ai_model_catalog(provider: Option<String>, endpoint: Option<String
     let endpoint = endpoint.unwrap_or_default();
     // reqwest::blocking は tokio 文脈の外で（run_ai と同じ理由）。
     std::thread::scope(|s| {
-        s.spawn(|| catalog_blocking(&provider, &endpoint))
+        s.spawn(|| catalog_blocking(&provider, &endpoint).inspect(|_| crate::ai_conns::worked(&provider, &endpoint, None)))
             .join()
             .map_err(|_| "モデル取得スレッドが異常終了しました".to_string())?
     })

@@ -11,6 +11,7 @@ mod drag_out;
 mod flow;
 // v1.8.9 AIカード: モデル能力の検出・キャッシュ・送信判定。
 mod ai_access;
+mod ai_conns;
 mod ai_http;
 mod ai_models;
 mod ai_servers;
@@ -908,6 +909,10 @@ pub fn run() {
             ai_access::ai_access,
             ai_access::ai_access_allow,
             ai_access::ai_access_key,
+            ai_conns::ai_conn_list,
+            ai_conns::ai_conn_save,
+            ai_conns::ai_conn_delete,
+            ai_conns::ai_conn_search,
             ai_ollama_status,
             ai_install_ollama,
             ai_start_ollama,

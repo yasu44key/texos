@@ -2002,6 +2002,9 @@ fn converse(
                 part(ChatChunk::Thinking, t);
             }
         })?;
+        if !turn.cancelled {
+            crate::ai_conns::worked(provider, spec.endpoint.as_deref().unwrap_or(""), Some(model));
+        }
         // 保留中の端切れ（未完のタグ・中断時の書きかけ）を取りこぼさない。
         if let Some((kind, t)) = sp.flush() {
             part(kind, &t);

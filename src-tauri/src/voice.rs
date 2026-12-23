@@ -807,6 +807,7 @@ fn agent_turn_once(
         let v: serde_json::Value = resp.json().map_err(|e| format!("AI の応答を読めません: {e}"))?;
         v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string()
     };
+    crate::ai_conns::worked(&ai.provider, &ai.ep, Some(&ai.model));
     let content = strip_think_tags(&content);
     let content = content.as_str();
     let a = parse_agent(content, &labels);
