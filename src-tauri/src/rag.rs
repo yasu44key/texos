@@ -229,7 +229,9 @@ impl Embedder {
         let path = if compat { "/embeddings" } else { "/api/embed" };
         let body = serde_json::json!({ "model": self.model, "input": texts });
         let resp = client.post(&base, path, &body).map_err(|e| {
-            if e.is_connect() {
+            if let Some(why) = e.said() {
+                why.to_string()
+            } else if e.is_connect() {
                 format!("埋め込みサーバーにつながりません（{base}{path}）— Ollama 等が起動しているか確かめてください")
             } else {
                 format!("埋め込みの要求に失敗しました: {e}")

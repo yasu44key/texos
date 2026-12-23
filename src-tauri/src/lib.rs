@@ -10,6 +10,7 @@ mod drag_drop;
 mod drag_out;
 mod flow;
 // v1.8.9 AIカード: モデル能力の検出・キャッシュ・送信判定。
+mod ai_access;
 mod ai_http;
 mod ai_models;
 mod ai_servers;
@@ -774,6 +775,7 @@ pub fn run() {
             // v1.11 MCP 接続: 設定でオンのときだけローカル IPC の口を開く（既定オフ）。
             mcp_bridge::init(app.handle().clone());
             mcp_client::init(&app.state::<AppState>().app_data);
+            ai_access::init(app.handle().clone(), &app.state::<AppState>().app_data);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -903,6 +905,9 @@ pub fn run() {
             ai_chat_clear,
             ai_list_models,
             ai_models::ai_model_catalog,
+            ai_access::ai_access,
+            ai_access::ai_access_allow,
+            ai_access::ai_access_key,
             ai_ollama_status,
             ai_install_ollama,
             ai_start_ollama,

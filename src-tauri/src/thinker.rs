@@ -73,8 +73,9 @@ fn client(timeout: Duration) -> Option<crate::ai_http::Http> {
     crate::ai_http::Http::new(|b| b.connect_timeout(Duration::from_secs(2)).timeout(timeout)).ok()
 }
 
+/// ep は /v1 を含まないアドレス。許しとキーは AI カードと同じ接続先（ep/v1）で決まる。
 fn get_json(ep: &str, path: &str) -> Option<serde_json::Value> {
-    let r = client(Duration::from_secs(4))?.get(ep, path).ok()?;
+    let r = client(Duration::from_secs(4))?.get_beside(&format!("{ep}/v1"), path).ok()?;
     if !r.status().is_success() {
         return None;
     }
@@ -108,6 +109,9 @@ pub(crate) fn pick_lmstudio_model(models: &serde_json::Value, want: &str) -> Opt
 }
 
 fn probe_lmstudio(ep: &str, want: &str) -> Result<Head, String> {
+    if let Some(why) = crate::ai_access::blocked(&format!("{ep}/v1")) {
+        return Err(why);
+    }
     let v = get_json(ep, "/api/v0/models").ok_or("LM Studio のサーバーが止まっています")?;
     match pick_lmstudio_model(&v, want) {
         Some(model) => Ok(Head::LmStudio { ep: ep.to_string(), model }),
@@ -120,6 +124,12 @@ fn probe_lmstudio(ep: &str, want: &str) -> Result<Head, String> {
 pub(crate) fn pick(conf: &Conf) -> Result<Head, String> {
     let try_strata = matches!(conf.backend.as_str(), "auto" | "strata");
     let try_lm = matches!(conf.backend.as_str(), "auto" | "lmstudio");
+    // 許しやキーで止まっているのを「止まっている」と言わない。
+    if try_strata && (!try_lm || conf.backend == "strata") {
+        if let Some(why) = crate::ai_access::blocked(&format!("{}/v1", conf.strata)) {
+            return Err(why);
+        }
+    }
     if try_strata {
         if let Some(h) = probe_strata(&conf.strata) {
             return Ok(h);
@@ -215,8 +225,8 @@ pub(crate) fn think(conf: &Conf, question: &str, context: &str) -> Result<Answer
     }
     let c = client(Duration::from_secs(900)).ok_or("通信の準備に失敗しました")?;
     let resp = c
-        .post(head.ep(), "/v1/chat/completions", &body)
-        .map_err(|e| format!("{} に接続できません: {e}", head.name()))?;
+        .post(&format!("{}/v1", head.ep()), "/chat/completions", &body)
+        .map_err(|e| e.said().map(String::from).unwrap_or_else(|| format!("{} に接続できません: {e}", head.name())))?;
     if !resp.status().is_success() {
         let code = resp.status();
         let msg = crate::ai_http::mask(&resp.text().unwrap_or_default());

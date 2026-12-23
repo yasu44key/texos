@@ -238,6 +238,10 @@ fn check_requires(req: &ModRequires, app_data: &Path, filters_dir: &Path) -> Vec
         if !checked.insert(dep.endpoint.clone()) {
             continue;
         }
+        if let Some(why) = crate::ai_access::blocked(&dep.endpoint) {
+            missing.push(why);
+            continue;
+        }
         match dep.provider.as_str() {
             "ollama" if !ollama_running(&dep.endpoint) => missing.push(format!(
                 "AI エンドポイント {} に接続できません（Ollama 未起動・モデル: {}）",

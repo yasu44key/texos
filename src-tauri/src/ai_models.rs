@@ -503,7 +503,7 @@ fn client() -> Result<Http, String> {
 fn ollama_tags(c: &Http, ep: &str) -> Result<Vec<(String, String)>, String> {
     let resp = c
         .get(ep, "/api/tags")
-        .map_err(|e| format!("Ollama に接続できません（{ep}）: {e}"))?;
+        .map_err(|e| e.said().map(String::from).unwrap_or_else(|| format!("Ollama に接続できません（{ep}）: {e}")))?;
     if !resp.status().is_success() {
         return Err(format!("モデル一覧の取得に失敗 ({})", resp.status()));
     }
@@ -721,8 +721,8 @@ fn lmstudio_entries(ep: &str) -> Result<Vec<serde_json::Value>, String> {
     let c = client()?;
     let base = lmstudio_base(ep);
     let resp = c
-        .get(&base, "/api/v1/models")
-        .map_err(|e| format!("LM Studio に接続できません（{base}）: {e}"))?;
+        .get_beside(ep, "/api/v1/models")
+        .map_err(|e| e.said().map(String::from).unwrap_or_else(|| format!("LM Studio に接続できません（{base}）: {e}")))?;
     if !resp.status().is_success() {
         return Err(format!("LM Studio のモデル一覧（/api/v1/models）を取得できません ({})", resp.status()));
     }
@@ -759,7 +759,7 @@ fn openai_catalog(provider: &str, ep: &str) -> Result<Vec<ModelInfo>, String> {
 // 公開 API
 // ---------------------------------------------------------------------------
 
-fn catalog_blocking(provider: &str, endpoint: &str) -> Result<Vec<ModelInfo>, String> {
+pub(crate) fn catalog_blocking(provider: &str, endpoint: &str) -> Result<Vec<ModelInfo>, String> {
     let ep = normalize_endpoint(provider, endpoint);
     let mut list = match provider {
         "lmstudio" => lmstudio_catalog(&ep)?,

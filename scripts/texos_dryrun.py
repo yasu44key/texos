@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import ipaddress
 import json
 import os
 import re
@@ -32,6 +33,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # V2.4: 内蔵カードの事実は台帳（src/catalog/builtins.json）から読む。
@@ -47,6 +49,19 @@ def _load_catalog() -> list:
 
 
 CATALOG = {b["name"]: b for b in _load_catalog()}
+
+
+def is_inside(url):
+    """この PC・家の中のサーバーか（本体 ai_access.rs の inside と同じ考え）。"""
+    host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (ip.is_loopback or ip.is_private or ip.is_link_local
+            or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")))
 
 
 def tidy_endpoint(wire, url):
@@ -535,6 +550,10 @@ class DryRun:
         server = ai_server(provider)
         openai_like = server["wire"] == "openai"
         endpoint = tidy_endpoint(server["wire"], (spec.get("endpoint") or "").strip()) or server["endpoint"]
+        # 外のサーバーへの許可とキーは TexoS の画面の中にしか無いので、ここからは送らない。
+        if not is_inside(endpoint):
+            host = urllib.parse.urlsplit(endpoint).hostname
+            raise DryRunError(f"[{self.label(cid)}] {host} は PC の外にある AI なので、試走では呼びません。TexoS で実行してください")
         messages = ([{"role": "system", "content": system}] if system.strip() else []) + \
                    [{"role": "user", "content": user}]
         if openai_like:

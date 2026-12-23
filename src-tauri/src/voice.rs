@@ -759,13 +759,13 @@ fn agent_turn_once(
         });
         merge_extra(&mut body, &ai.extra);
         let path = "/api/chat";
-        let mut resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
+        let mut resp = client.post(&ai.ep, path, &body).map_err(|e| ai_err(&e))?;
         if !resp.status().is_success() {
             // think を知らない古いサーバ・モデル向けにもう一度（think 抜き）。
             if let Some(o) = body.as_object_mut() {
                 o.remove("think");
             }
-            resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
+            resp = client.post(&ai.ep, path, &body).map_err(|e| ai_err(&e))?;
             if !resp.status().is_success() {
                 return Err(format!("AI がエラーを返しました（{}）", resp.status()));
             }
@@ -792,14 +792,14 @@ fn agent_turn_once(
         }
         merge_extra(&mut body, &ai.extra);
         let path = "/chat/completions";
-        let mut resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
+        let mut resp = client.post(&ai.ep, path, &body).map_err(|e| ai_err(&e))?;
         if !resp.status().is_success() {
             // json_schema・reasoning_effort を知らないサーバ向けにもう一度（json_object・思考指定なし）。
             if let Some(o) = body.as_object_mut() {
                 o.remove("reasoning_effort");
                 o.insert("response_format".into(), serde_json::json!({ "type": "json_object" }));
             }
-            resp = client.post(&ai.ep, path, &body).map_err(|e| format!("AI に接続できません: {e}"))?;
+            resp = client.post(&ai.ep, path, &body).map_err(|e| ai_err(&e))?;
             if !resp.status().is_success() {
                 return Err(format!("AI がエラーを返しました（{}）", resp.status()));
             }
@@ -867,6 +867,10 @@ fn merge_extra(body: &mut serde_json::Value, extra: &serde_json::Map<String, ser
             }
         }
     }
+}
+
+fn ai_err(e: &crate::ai_http::SendErr) -> String {
+    e.said().map(String::from).unwrap_or_else(|| format!("AI に接続できません: {e}"))
 }
 
 /// 本文に混ざった <think>…</think> を落とす（思考モデルの OpenAI 互換サーバ向け）。

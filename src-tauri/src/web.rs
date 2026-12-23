@@ -52,7 +52,7 @@ pub struct WebFetchOut {
 
 /// プライベート・特殊アドレスか（§4-5: localhost / 127.* / 192.168.* / 10.* 等への
 /// fetch は既定で拒否 — t2i デーモン等のローカルポートへの誤爆・SSRF 系の芽を摘む）。
-fn ip_is_private(ip: &IpAddr) -> bool {
+pub(crate) fn ip_is_private(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             v4.is_loopback()

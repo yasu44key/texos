@@ -599,13 +599,16 @@ pub(crate) fn check_endpoints(json: &str) -> Result<(), String> {
     for (_, url) in v.as_object().into_iter().flatten().filter(|(k, _)| k.ends_with("endpoint")) {
         crate::ai_http::check_secret(url.as_str().unwrap_or(""))?;
     }
-    Ok(())
+    crate::ai_access::check_no_key(&v["ai_extra_params"])
 }
 
 /// カードへ保存する前の検査（読み込みでは行わない＝古いカードが開けなくなるのを防ぐ）。
 pub(crate) fn check_before_save(json: &str) -> Result<(), String> {
     let spec = parse_spec(json)?;
     check_endpoints(json)?;
+    if let Some(m) = spec.extra_params {
+        crate::ai_access::check_no_key(&serde_json::Value::Object(m))?;
+    }
     match spec.mcp_server {
         Some(s) => s.check(),
         None => Ok(()),
@@ -1803,7 +1806,7 @@ fn stream_ai_chat(
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(data) {
                 // ストリーム途中のエラー通知（{"error":{"message":…}}）を空応答にしない。
                 if let Some(m) = v["error"]["message"].as_str().or_else(|| v["error"].as_str()) {
-                    return Err(format!("AI APIエラー: {m}"));
+                    return Err(format!("AI APIエラー: {}", crate::ai_http::mask(m)));
                 }
                 let delta = &v["choices"][0]["delta"];
                 // v1.8.6 思考を別フィールドで返すサーバ（LM Studio 等）。キー名は
@@ -1862,7 +1865,7 @@ fn stream_ai_chat(
             }
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
                 if let Some(err) = v["error"].as_str() {
-                    return Err(format!("AI APIエラー: {err}"));
+                    return Err(format!("AI APIエラー: {}", crate::ai_http::mask(err)));
                 }
                 // v1.8.6 思考は message.thinking に分かれて来る（think 指定時）。
                 if let Some(th) = v["message"]["thinking"].as_str() {
@@ -2135,8 +2138,8 @@ pub(crate) fn list_models_blocking(provider: &str, endpoint: &str) -> Result<Vec
 /// v1.7.3: 案内文を provider 別に — 従来は provider に関わらず「Ollama が起動しているか」と
 /// 出ていて、LM Studio 運用では誤誘導だった（次に押すべきボタンが違う）。
 fn ai_conn_err(provider: &str, endpoint: &str, e: &crate::ai_http::SendErr) -> String {
-    if let crate::ai_http::SendErr::Refused(why) = e {
-        why.clone()
+    if let Some(why) = e.said() {
+        why.to_string()
     } else if e.is_connect() {
         let hint = &crate::ai_servers::server(provider).connect_hint;
         format!("{provider} に接続できません（{endpoint}）。{hint}")

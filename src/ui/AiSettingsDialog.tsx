@@ -1,5 +1,6 @@
 import { AI_SERVERS, DEFAULT_MODEL, aiServer, serverTip, type Server } from "../aiServers";
 import { Icon, IconText } from "./icons";
+import { AiAccessField } from "./AiAccess";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SpecInfo } from "./T2iSetupDialog";
@@ -92,6 +93,9 @@ function parseExtra(text: string): { value: Record<string, unknown> | null; erro
       value: null,
       error: `使えないキー: ${bad.join(", ")}（モデル・温度・思考などは専用の欄で指定してください）`,
     };
+  // キーはカードに残せない（本体の ai_access::check_no_key と同じ考え。入れ子や値は保存のときに本体が見る）。
+  const secret = Object.keys(v).find((k) => /api[-_]?key|secret|password|authorization|bearer|access[-_]?token|^(key|token)$/i.test(k));
+  if (secret) return { value: null, error: `「${secret}」はカードに保存できません。キーは上の「API キー」の欄に入れてください` };
   return { value: v as Record<string, unknown>, error: null };
 }
 
@@ -196,15 +200,23 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
   const [catalog, setCatalog] = useState<ModelInfo[]>([]);
   const models = useMemo(() => catalog.map((m) => m.name), [catalog]);
   const [modelsState, setModelsState] = useState<"idle" | "loading" | "error">("idle");
+  const [listError, setListError] = useState<string | null>(null);
+  const fetchTurn = useRef(0);
   const fetchModels = useCallback(() => {
+    // 接続先を替えたあとに届いた、前の接続先の一覧は捨てる。
+    const t = ++fetchTurn.current;
     setModelsState("loading");
     invoke<ModelInfo[]>("ai_model_catalog", { provider, endpoint: endpoint.trim() || null })
       .then((list) => {
+        if (t !== fetchTurn.current) return;
         setCatalog(list);
         setModelsState("idle");
       })
-      .catch(() => {
+      .catch((e) => {
+        if (t !== fetchTurn.current) return;
         setCatalog([]);
+        // 許可・キーが理由のときは、サーバー別の案内より本体の理由のほうが役に立つ。
+        setListError(/PC の外|API キー|キーの権限|（40[13]）|接続先の URL/.test(String(e)) ? String(e) : null);
         setModelsState("error");
       });
   }, [provider, endpoint]);
@@ -465,6 +477,11 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
           />
         )}
 
+        {row(
+          "API キー",
+          <AiAccessField provider={provider} endpoint={endpoint} voice={isVoice} onChanged={fetchModels} />
+        )}
+
         {setupHint(provider)}
 
         {row(
@@ -527,7 +544,7 @@ export function AiSettingsDialog({ initialLabel, initialSpec, onSave, onCancel, 
                 ? "取得中…"
                 : modelsState === "error"
                 ? // v1.7.3 サーバー別に「次に何をするか」まで言う（自己文書化の3本柱＝エラーメッセージ）
-                  aiServer(provider).list_error
+                  listError ?? aiServer(provider).list_error
                 : modelUnknown
                 ? `「${model.trim()}」はこのサーバーの一覧にありません — 「候補▼」から選び直してください`
                 : models.length

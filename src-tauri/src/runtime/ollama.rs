@@ -65,8 +65,11 @@ fn answers(base: &str, path: &str) -> bool {
         s.spawn(|| {
             crate::ai_http::Http::new(|b| b.timeout(std::time::Duration::from_secs(3)))
                 .ok()
-                .and_then(|c| c.get(base, path).ok())
-                .is_some_and(|r| r.status().is_success())
+                // 401 / 403 は「動いているが、キーが要る」。
+                .is_some_and(|c| match c.get(base, path) {
+                    Ok(r) => r.status().is_success(),
+                    Err(e) => matches!(e, crate::ai_http::SendErr::Auth(_)),
+                })
         })
         .join()
         .unwrap_or(false)

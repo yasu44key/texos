@@ -9,6 +9,7 @@ import { LinkLayer, center as nodeCenter, edgePoint as nodeEdgePoint, type NodeB
 import { ObjectCard, CARD_W, CARD_H } from "./objects/ObjectCard";
 import { AGENT_PANEL_W } from "./objects/AgentPanel";
 import { newCardAi } from "./aiServers";
+import { AiAccessAsk } from "./ui/AiAccess";
 import { NoteCard } from "./objects/NoteCard";
 import { ShapeCard, type ShapeInfo } from "./objects/ShapeCard";
 import { pointInShape, hitPolygonJson, shapeHitKey } from "./shapes/hit";
@@ -8708,6 +8709,7 @@ function App() {
           onClose={() => setTraceDlg(null)}
         />
       )}
+      <AiAccessAsk />
       {aiDlg && (
         <AiSettingsDialog
           initialLabel={aiDlg.label}

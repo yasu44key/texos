@@ -682,6 +682,10 @@ fn inspect_dependencies(g: &Graph, app_data: &Path, filters_dir: &Path, f: &mut 
                 // ollama と lmstudio は到達確認できる（無認証のローカルサーバ）。汎用の
                 // openai 準拠は health 規約が定まらず 401 と未起動も区別できないので保留。
                 if checked_endpoints.insert(endpoint.clone()) {
+                    if let Some(why) = crate::ai_access::blocked(&endpoint) {
+                        f.push(Finding { level: Level::Warning, category: "依存未解決", message: format!("「{}」: {why}", n.label) });
+                        continue;
+                    }
                     match provider {
                         "ollama" => {
                             if !ollama_running(&endpoint) {
