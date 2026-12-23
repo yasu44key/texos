@@ -833,7 +833,7 @@ fn card_row(p: &Project, id: &str) -> Result<CardRow, McpErr> {
 }
 
 /// カードの「種別」（エージェント向けの分類）。
-fn card_type(kind: &str, spec: Option<&str>) -> String {
+pub(crate) fn card_type(kind: &str, spec: Option<&str>) -> String {
     let v: Value = spec.and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
     match kind {
         "filter" => {
@@ -1604,7 +1604,7 @@ fn connect(b: &Bridge, params: &Value) -> R {
                 return Err(McpErr::new("invalid_params", "role=system は AI カードへの矢印にだけ付けられます"));
             }
             Some("skill") if !crate::skill::is_skill_link(p, &from, &to) => {
-                return Err(McpErr::new("invalid_params", "role=skill はスキルカードから AI カードへの矢印にだけ付けられます"));
+                return Err(McpErr::new("invalid_params", "role=skill はスキルカードから AI カード・エージェントカードへの矢印にだけ付けられます"));
             }
             Some("answer") if (tty != "builtin:ask" || fc.kind != "note") => {
                 return Err(McpErr::new("invalid_params", "role=answer は付箋から問い合わせカード（ask）への矢印にだけ付けられます"));

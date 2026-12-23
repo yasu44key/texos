@@ -585,8 +585,35 @@ fn run_chat_tool(
     t: &crate::skill::Tool,
     args: &serde_json::Value,
 ) -> Result<String, String> {
+    if t.confirm {
+        // 人を待つ間と、フローを実行する間は AI の枠を返す（同じ接続先の AI カードを実行できるように）。
+        *permit = None;
+    }
+    let out = ask_and_call(app, job, root, id, t, args);
+    // 続きを書かせるために枠を取り直す（ほかの AI の実行が終わるまで待つ・中断で抜ける）。
+    while permit.is_none() && !job.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        *permit = state.resources.ai_sem(ep_key).try_acquire();
+        if permit.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+    out
+}
+
+/// 人が「使わない」を選んだときに AI へ返す文の頭。
+pub(crate) const REFUSED: &str = "人がこの道具を使うことを断りました";
+
+/// 道具を1つ動かす。確認の要るものは、カード `id` のパネルで人が許すまで待つ（対話カードとエージェントで共用）。
+pub(crate) fn ask_and_call(
+    app: &tauri::AppHandle,
+    job: &Job,
+    root: &Path,
+    id: &str,
+    t: &crate::skill::Tool,
+    args: &serde_json::Value,
+) -> Result<String, String> {
     let from = match &t.origin {
-        crate::skill::Origin::Texos => None,
+        crate::skill::Origin::Texos | crate::skill::Origin::Agent => None,
         crate::skill::Origin::Mcp { card, .. } => Some(card.clone()),
     };
     let target = (t.confirm && from.is_none()).then(|| crate::mcp_bridge::target_label(root, args)).flatten();
@@ -596,14 +623,10 @@ fn run_chat_tool(
             ChatToolEvent { id: id.into(), state: st, seq, name: t.name.clone(), args: args.to_string(), target: target.clone(), from: from.clone() },
         );
     };
-    if t.confirm {
-        // 人を待つ間と、フローを実行する間は AI の枠を返す（同じ接続先の AI カードを実行できるように）。
-        *permit = None;
-    }
     let out = if t.confirm
         && !crate::skill::ask_person(id, &t.name, args, target.clone(), from.clone(), &job.cancel, |v| show("confirm", v.seq))
     {
-        Err("人がこの道具を使うことを断りました。同じ道具を頼み直さず、別の方法を考えるか、できなかったと伝えてください".to_string())
+        Err(format!("{REFUSED}。同じ道具を頼み直さず、断られたので実行していないと短く伝えてください"))
     } else {
         show("run", 0);
         if from.is_none() && t.name == "run_card" {
@@ -613,13 +636,6 @@ fn run_chat_tool(
         }
     };
     show(if out.is_ok() { "done" } else { "error" }, 0);
-    // 続きを書かせるために枠を取り直す（ほかの AI の実行が終わるまで待つ・中断で抜ける）。
-    while permit.is_none() && !job.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-        *permit = state.resources.ai_sem(ep_key).try_acquire();
-        if permit.is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-    }
     out
 }
 

@@ -23,12 +23,14 @@ const LOG_MAX: usize = 400;
 /// MCP サーバー自身の説明（instructions）を AI の指示に足す長さの上限（文字）。
 const SERVER_NOTE_MAX: usize = 2000;
 /// 文章でのやり取り（道具に非対応のモデル）で、呼び出しの行の頭に付ける印。
-const TEXT_MARK: &str = "【道具】";
+pub(crate) const TEXT_MARK: &str = "【道具】";
 
 /// 道具の出どころ。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Origin {
     Texos,
+    /// エージェントカードが自分で持つ「調べる」道具（agent.rs が動かす）。
+    Agent,
     /// `card` は画面に出すスキルカードの名前、`name` はサーバーでの本当の名前。
     Mcp { server: Arc<McpServer>, card: String, name: String },
 }
@@ -53,6 +55,8 @@ pub struct ToolSet {
     /// AI の指示に足す文（道具の前提と、各カードの使い方のメモ）。
     pub usage: String,
     pub max_steps: u32,
+    /// AI へ返す結果の長さの上限（文字）。0 なら既定。
+    pub result_max: usize,
     /// 使った道具の記録を、出力の末尾に書くか。
     pub log: bool,
     /// 実行の記録に残す注記（知らない道具の名前など）。
@@ -123,9 +127,9 @@ pub(crate) fn is_skill_card(p: &Project, id: &str) -> bool {
     builtin_of(p, id).as_deref() == Some("skill")
 }
 
-/// スキルカード → AI カードの矢印か（役割 skill を自動で付ける相手）。
+/// スキルカード → AI カード・エージェントカードの矢印か（役割 skill を自動で付ける相手）。
 pub(crate) fn is_skill_link(p: &Project, from: &str, to: &str) -> bool {
-    is_skill_card(p, from) && builtin_of(p, to).as_deref() == Some("ai")
+    is_skill_card(p, from) && matches!(builtin_of(p, to).as_deref(), Some("ai" | "agent"))
 }
 
 /// このカードにつながっているスキルカード（つないだ順）。
@@ -217,6 +221,7 @@ fn add_mcp(set: &mut ToolSet, label: &str, spec: &FilterSpec, tools: &[mcp_clien
 pub(crate) fn call(root: &std::path::Path, t: &Tool, args: &Value, cancel: &AtomicBool) -> Result<String, String> {
     match &t.origin {
         Origin::Texos => crate::mcp_bridge::call_tool(root, &t.name, args),
+        Origin::Agent => Err("この道具はエージェントカードでだけ使えます".into()),
         Origin::Mcp { server, name, .. } => mcp_client::call(server, name, args, cancel),
     }
 }
@@ -224,7 +229,11 @@ pub(crate) fn call(root: &std::path::Path, t: &Tool, args: &Value, cancel: &Atom
 /// スキルカードの設定から、AI に渡す道具一式を作る。MCP サーバーはここで起動する。
 /// 起動できない・許しが無いときは Err（道具の無い AI に、できたふりをさせない）。
 pub(crate) fn build(cards: &[(String, FilterSpec)], cancel: &AtomicBool) -> Result<ToolSet, String> {
-    let mut set = ToolSet::default();
+    build_on(ToolSet::default(), cards, cancel)
+}
+
+/// `set`（カード自身が持つ道具）に、スキルカードの道具を足す。
+pub(crate) fn build_on(mut set: ToolSet, cards: &[(String, FilterSpec)], cancel: &AtomicBool) -> Result<ToolSet, String> {
     let mut memos = Vec::new();
     let list = |o: &Option<Vec<String>>| -> Vec<String> {
         o.iter().flatten().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
@@ -270,7 +279,7 @@ pub(crate) fn build(cards: &[(String, FilterSpec)], cancel: &AtomicBool) -> Resu
             });
         }
     }
-    if !set.tools.is_empty() {
+    if set.has_texos() {
         memos.push(crate::catalog::inside_instructions().trim().to_string());
     }
     for (label, spec) in cards {
@@ -303,6 +312,11 @@ pub(crate) fn build(cards: &[(String, FilterSpec)], cancel: &AtomicBool) -> Resu
 }
 
 impl ToolSet {
+    /// TexoS を操作する道具があるか。
+    pub(crate) fn has_texos(&self) -> bool {
+        self.tools.iter().any(|t| t.origin == Origin::Texos)
+    }
+
     /// 人がいない実行（フローの中）用: 確認が要る道具を外し、理由を注記に残す。
     pub(crate) fn unattended(mut self) -> Self {
         let gone: Vec<String> = self.tools.iter().filter(|t| t.confirm).map(|t| t.name.clone()).collect();
@@ -345,6 +359,14 @@ impl ToolSet {
                 })
                 .collect();
             s.push_str(&format!("- {}({}) — {}\n", t.name, args.join(", "), clip(&t.description, 200)));
+            // 必須の引数に例があれば、呼び出しの形をそのまま見せる（小さいモデルは形をまねる）。
+            let ex: Option<serde_json::Map<String, Value>> = req
+                .iter()
+                .map(|k| t.parameters["properties"][*k]["examples"].get(0).map(|v| (k.to_string(), v.clone())))
+                .collect();
+            if let Some(ex) = ex.filter(|e| !e.is_empty()) {
+                s.push_str(&format!("  例: {TEXT_MARK}{{\"name\":\"{}\",\"arguments\":{}}}\n", t.name, Value::Object(ex)));
+            }
         }
         s
     }
@@ -384,6 +406,16 @@ fn parse_text_call(text: &str) -> Option<ToolCall> {
             },
         },
         _ => ToolCall { args: rest.lines().next().unwrap_or("").to_string(), ..Default::default() },
+    })
+}
+
+/// `【道具の名前】{引数}` と書くモデルがある（gemma3 で実機）。知っている名前なら呼び出しとして読む。
+fn parse_named_call(set: &ToolSet, text: &str) -> Option<ToolCall> {
+    set.tools.iter().find_map(|t| {
+        let mark = format!("【{}】", t.name);
+        let rest = text[text.find(&mark)? + mark.len()..].trim_start();
+        let v = serde_json::Deserializer::from_str(rest).into_iter::<Value>().next()?.ok()?;
+        v.is_object().then(|| ToolCall { id: String::new(), name: t.name.clone(), args: v.to_string() })
     })
 }
 
@@ -439,7 +471,7 @@ pub(crate) fn run_loop(
         }
         let mut calls = std::mem::take(&mut turn.calls);
         if !native {
-            calls = parse_text_call(&turn.text).into_iter().collect();
+            calls = parse_text_call(&turn.text).or_else(|| parse_named_call(set, &turn.text)).into_iter().collect();
         }
         if last {
             if !calls.is_empty() || turn.text.trim().is_empty() {
@@ -468,7 +500,7 @@ pub(crate) fn run_loop(
                 return Ok(Turn { cancelled: true, ..Default::default() });
             }
             let ok = r.is_ok();
-            let body = clip(&r.unwrap_or_else(|e| format!("エラー: {e}")), RESULT_MAX);
+            let body = clip(&r.unwrap_or_else(|e| format!("エラー: {e}")), if set.result_max > 0 { set.result_max } else { RESULT_MAX });
             log.push(ToolLog {
                 name: c.name.clone(),
                 args: clip(&c.args, LOG_MAX),
@@ -651,6 +683,18 @@ mod tests {
         assert!(parse_text_call("道具は使いません").is_none());
         // 崩れた JSON も呼び出しとして拾う（エラーを返して書き直させる）。
         assert_eq!(parse_text_call("【道具】{name: x").unwrap().name, "");
+    }
+
+    #[test]
+    fn named_calls_and_examples() {
+        let s = ready(&[card(r#"{"builtin":"skill","skill_tools":["list_cards"]}"#)]);
+        let c = parse_named_call(&s, "【list_cards】{\"limit\":3}").unwrap();
+        assert_eq!((c.name.as_str(), c.args.as_str()), ("list_cards", r#"{"limit":3}"#));
+        assert!(parse_named_call(&s, "【注意】{\"a\":1}").is_none() && parse_named_call(&s, "【list_cards】のこと").is_none());
+        let mut s = s;
+        assert!(!s.text_guide().contains("例:"));
+        s.tools[0].parameters = json!({ "properties": { "q": { "type": "string", "examples": ["期限"] } }, "required": ["q"] });
+        assert!(s.text_guide().contains(r#"例: 【道具】{"name":"list_cards","arguments":{"q":"期限"}}"#), "{}", s.text_guide());
     }
 
     fn drive(native: bool, ollama: bool, turns: Vec<Turn>, max: u32) -> (Turn, Vec<Value>, Vec<ToolLog>, Vec<bool>) {

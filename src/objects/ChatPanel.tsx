@@ -1,3 +1,4 @@
+import { ToolAskBox, useToolAsk, type ToolEvent } from "./ToolAsk";
 import { Icon, IconText } from "../ui/icons";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -134,7 +135,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
   >([]); // v1.4.4 接続資料（kind: image|text|other）
   // V2.4 スキルカード: このターンで使った道具と、人の確認を待っている道具。
   const [tools, setTools] = useState<{ name: string; args: string; state: "run" | "done" | "error" }[]>([]);
-  const [asking, setAsking] = useState<{ seq: number; name: string; args: string; target?: string | null; from?: string | null } | null>(null);
+  const { asking, setAsking, answer } = useToolAsk(objId);
   const scrollRef = useRef<HTMLDivElement>(null);
   // v1.8.9 抜粋の書き出し: 吹き出しのチェック（履歴の何番目か）と「You:/AI: 見出しを付ける」。
   // 選択はパネルを閉じれば消える（書き出した MD が残る）。見出しの有無だけ覚えておく。
@@ -185,22 +186,10 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
     reload();
   }, [reload]);
 
-  // V2.4 確認を待っている間にパネルを閉じて開き直しても、確認を出し直す。
+  // V2.4 確認を待っている間にパネルを開き直したら（useToolAsk が取り直す）、送信中の表示に戻す。
   useEffect(() => {
-    invoke<{ seq: number; name: string; args: string; target?: string | null; from?: string | null } | null>("ai_tool_pending", { id: objId })
-      .then((p) => {
-        if (!p) return;
-        setAsking(p);
-        setBusy(true);
-      })
-      .catch(() => {});
-  }, [objId]);
-
-  const answerTool = (allow: boolean) => {
-    if (!asking) return;
-    invoke("ai_tool_answer", { seq: asking.seq, allow }).catch(() => {});
-    setAsking(null);
-  };
+    if (asking) setBusy(true);
+  }, [asking]);
 
   // ストリーミングイベント購読（このカード id 宛だけ拾う）。
   useEffect(() => {
@@ -220,7 +209,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
       if (e.payload.thinking) setThinking((prev) => (prev ?? "") + e.payload.delta);
       else setStreaming((prev) => (prev ?? "") + e.payload.delta);
     }).then(keep);
-    listen<{ id: string; state: "confirm" | "run" | "done" | "error"; seq: number; name: string; args: string; target?: string | null; from?: string | null }>(
+    listen<ToolEvent>(
       "ai-chat-tool",
       (e) => {
         if (e.payload.id !== objId) return;
@@ -578,26 +567,7 @@ export function ChatPanel({ objId, label, top, onClose, provider, endpoint }: Pr
             </IconText>
           </div>
         ))}
-        {asking && (
-          <div style={{ border: "1px solid #b08a3a", borderRadius: 6, padding: 8, fontSize: 12, color: "var(--panel-text, #d6e8dd)" }}>
-            <div style={{ marginBottom: 4 }}>
-              <IconText icon="puzzle" gap={4}>
-                {asking.from
-                  ? `AI が「${asking.from}」の道具を使おうとしています: ${asking.name}`
-                  : asking.name === "run_card"
-                  ? `AI がカードを実行しようとしています: ${asking.target ?? "（見つからないカード）"}`
-                  : `AI がこの道具を使おうとしています: ${asking.name}${asking.target ? `（${asking.target}）` : ""}`}
-              </IconText>
-            </div>
-            <div style={{ fontFamily: "Consolas, monospace", fontSize: 11, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 120, overflowY: "auto", marginBottom: 6 }}>
-              {asking.args}
-            </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              <button onClick={() => answerTool(true)} style={hdrBtn()}>使う</button>
-              <button onClick={() => answerTool(false)} style={hdrBtn()}>使わない</button>
-            </div>
-          </div>
-        )}
+        {asking && <ToolAskBox asking={asking} answer={answer} />}
         {streaming != null && !asking && <Bubble role="assistant" content={streaming + "▋"} />}
       </div>
 

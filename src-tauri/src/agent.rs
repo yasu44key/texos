@@ -1,13 +1,14 @@
 // --- エージェントカード（builtin:"agent"）— 声で壁打ちする相手 ------------------------------------
-// 2026-11 に作り直した（V1.13 の「一手ずつ道具を選んで組む・動かす」は廃止。組むのはコンストラクタ）。
+// 2026-11 に作り直した（V1.13 の「一手ずつ道具を選んで組む・動かす」は廃止した。段階4 で、スキルカードをつないだときだけ戻した）。
 //
 // - 壁打ち: カードの下の欄（文字・声）で話しかけると、AI がすぐ短く返す。返事は出た端から画面に流し、
 //   おしゃべり中は一文ごとに読み上げる。形の決まった JSON は使わない（遅さと不安定さの元だった）。
-// - 調べる: 必要なときだけ、AI が返事の代わりに「【調べる】問い」「【読む】ファイル名」「【ウェブ】検索語」
-//   の1行を書く。こちらで実行して【結果】を返し、続きの返事を書かせる（上限 max_lookups 回）。
-//     調べる → rag::search_md（文書の索引カードが作った索引）
-//     読む   → ファイルカードの中身（PDF・Word は rag::doc_text）
-//     ウェブ → web::run_web_search（手元で動かす SearXNG）。カードの設定 web が true のときだけ。
+// - 調べる（V2.4 段階4 で AI カードと同じ道具の往復 skill::run_loop に載せた）: 使えるときだけ渡す。
+//     search_docs → rag::search_md（文書の索引カードが作った索引）
+//     read_file   → ファイルカードの中身（PDF・Word は rag::doc_text）
+//     web_search  → web::run_web_search（手元で動かす SearXNG）。カードの設定 web が true のときだけ。
+// - 手を動かす: スキルカードをつなぐと、その道具（TexoS のカードを作る・つなぐ・動かす、他のアプリ）も
+//   使える。つないでいなければ話すだけ。確認の要る道具は、パネルで人が許してから動く。
 // - 聞き取り: 音声カードと同じ常駐プロセス（python/voice_server.py・モデルを載せたまま・GPU）。
 //   黙ったところで区切って頼み、読み上げ中に話しかけると読み上げを止める。
 // - 残す: 会話は エージェント/<カード名>の会話.md に追記し、右隣のカードにする（毎回 中身の差し替え）。
@@ -16,6 +17,7 @@
 //
 // lib.rs の glob 再エクスポートには載せない（`crate::agent::` で参照）。
 
+use crate::skill::{Origin, Tool, ToolSet};
 use crate::*;
 use rusqlite::OptionalExtension;
 use std::collections::{HashMap, HashSet};
@@ -31,7 +33,7 @@ const DEFAULT_LOOKUPS: u64 = 3;
 const MAX_LOOKUPS: u64 = 8;
 /// AI に渡す会話履歴の上限（文字数・古い方から落とす）。完全な記録は会話.md。
 const HISTORY_CHARS: usize = 8000;
-/// 調べた結果を AI に返すときの上限（文字数）。
+/// 資料・ウェブの検索結果を AI に返すときの上限（文字数）。
 const RESULT_CHARS: usize = 4000;
 /// 調べた結果を次の頼みのために履歴へ残すときの上限（文字数）。
 const KEEP_CHARS: usize = 1200;
@@ -606,53 +608,47 @@ fn turn(app: &tauri::AppHandle, card: &str, text: &str) -> Result<(), String> {
     r
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Tool {
-    Search,
-    Read,
-    Web,
-}
-
-impl Tool {
-    fn name(self) -> &'static str {
-        match self {
-            Tool::Search => "調べる",
-            Tool::Read => "読む",
-            Tool::Web => "ウェブ",
-        }
-    }
-}
-
-/// AI が書いた「調べる一手」。
-#[derive(Debug, PartialEq)]
-struct Call {
-    tool: Tool,
-    arg: String,
-}
-
-/// 「【調べる】問い」の1行を読む。知らない名前は None（ふつうの返事として扱う）。
-fn parse_call(line: &str) -> Option<Call> {
-    let l = line.trim().strip_prefix('【')?;
-    let (name, rest) = l.split_once('】')?;
-    let tool = match name.trim() {
-        "調べる" | "資料" | "検索" | "探す" | "さがす" | "索引" => Tool::Search,
-        "読む" | "よむ" | "開く" => Tool::Read,
-        "ウェブ" | "Web" | "web" | "WEB" | "ウェブ検索" | "Web検索" | "ネット" => Tool::Web,
-        _ => return None,
+/// エージェントが自分で持つ道具。使えるものだけを渡す（使えない道具があると、小さいモデルは呼んで迷う）。
+fn own_tools(w: &World, web: bool) -> Vec<Tool> {
+    // examples は、道具に非対応のモデルへ文章で渡すときの例になる（skill.rs text_guide）。
+    let tool = |name: &str, description: &str, arg: &str, what: &str, example: &str| Tool {
+        name: name.into(),
+        origin: Origin::Agent,
+        confirm: false,
+        description: description.into(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": { arg: { "type": "string", "description": what, "examples": [example] } },
+            "required": [arg],
+        }),
     };
-    // 小さいモデルは説明の言葉ごと書くことがある（「問い … ウォッチャ」「検索語 “tauri”」）。飾りは落とす。
-    let junk = |c: char| c.is_whitespace() || matches!(c, ':' | '：' | '…' | '_' | '=' | '→' | '「' | '」' | '『' | '』' | '"' | '`' | '“' | '”');
-    let mut arg = rest.trim_matches(junk);
-    for word in ["問い", "検索語", "ファイル名", "ファイルの名前"] {
-        if let Some(r) = arg.strip_prefix(word).filter(|r| r.starts_with(junk)) {
-            arg = r.trim_matches(junk);
-        }
+    let mut v = Vec::new();
+    if !w.files.is_empty() {
+        v.push(tool(
+            "read_file",
+            "ファイルの名前を指定して、中身を読む（文書・PDF・Word）。「議事録.md の要点を教えて」のように名前が出たときはこれ。フォルダ全体の一覧や分類は、索引レポートを読む。",
+            "file",
+            "ファイルの名前（一覧にあるもの）",
+            "議事録.md",
+        ));
     }
-    Some(Call { tool, arg: arg.to_string() })
+    if !w.indexes.is_empty() {
+        v.push(tool(
+            "search_docs",
+            "手元の資料の中を、言葉で探す。「資料の中で〜を調べて」「〜はどこに書いてある？」のように、どのファイルか分からないときに使う。",
+            "query",
+            "探したいこと。索引を選ぶなら「索引名｜探したいこと」",
+            "見積もりの期限",
+        ));
+    }
+    if web {
+        v.push(tool("web_search", "ウェブで調べる。手元の資料に無い、外の情報や新しい情報に使う。", "query", "検索語", "Tauri 最新版"));
+    }
+    v
 }
 
-/// 返事のうち、ふつうの文の部分（最初の「【」で始まる行の手前まで）。出た端から呼ぶので、
-/// 「【」で始まった行は一手かどうか決まるまで見せない・読み上げない。
+/// 返事のうち、見せてよい・読み上げてよい部分（最初の「【」で始まる行の手前まで）。出た端から呼ぶので、
+/// 「【」で始まった行は道具の呼び出し（文章でのやり取り）かどうか決まるまで見せない。
 fn talk_part(full: &str) -> &str {
     let mut at = 0;
     for line in full.split_inclusive('\n') {
@@ -664,15 +660,98 @@ fn talk_part(full: &str) -> &str {
     full
 }
 
-/// 書き終わった返事を「ふつうの文」と「調べる一手」に分ける。一手でなければ全部がふつうの文。
-fn split_call(full: &str) -> (String, Option<Call>) {
-    let talk = talk_part(full);
-    if talk.len() < full.len() {
-        if let Some(c) = full[talk.len()..].lines().next().and_then(parse_call) {
-            return (talk.trim().to_string(), Some(c));
+/// 書き終わった1回分から、道具の呼び出しを除いた話の部分。見出しのつもりの【…】は残す。
+fn spoken_part(full: &str) -> &str {
+    let full = full.split(crate::skill::TEXT_MARK).next().unwrap_or(full);
+    // `【web_search】{…}` のように、道具の名前（英数字）を印にして書くモデルもある。
+    let named = full.match_indices('【').find(|(i, m)| {
+        full[i + m.len()..].split_once('】').is_some_and(|(name, rest)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && rest.trim_start().starts_with('{')
+        })
+    });
+    named.map_or(full, |(i, _)| &full[..i]).trim()
+}
+
+/// 履歴に残す、道具で調べた結果の頭（まとめでは、ここから後ろを除く）。
+const HISTORY_MARK: &str = "\n\n【この頼みのために道具で得た結果】\n";
+
+/// 1回の頼みの途中の様子（断片を受ける側と道具を動かす側の両方が触る）。
+#[derive(Default)]
+struct Live {
+    /// いまの返事（道具を使うたびに空に戻る）。
+    full: String,
+    spoken: usize,
+    spoken_chars: usize,
+    said: Vec<String>,
+    used: Vec<String>,
+    results: String,
+    last_key: String,
+    /// 道具を使うはずの頼みで、まだ道具を使っていない: 返事を見せも読みもしない（促し直すかもしれない）。
+    hold: bool,
+}
+
+impl Live {
+    /// 返事を出た端から読み上げる。
+    fn speak(&mut self, card: &str, flush: bool) {
+        let talk = if flush { spoken_part(&self.full) } else { talk_part(&self.full) }.to_string();
+        // 読み上げ済みの位置が、短くした文の外なら何もしない。
+        while let Some(end) = talk.get(self.spoken..).and_then(|_| speak_cut(&talk, self.spoken, flush)) {
+            let piece = talk[self.spoken..end].to_string();
+            self.spoken = end;
+            if self.spoken_chars < SPEAK_CHARS {
+                self.spoken_chars += piece.chars().count();
+                say(card, &piece);
+            }
         }
     }
-    (full.trim().to_string(), None)
+
+    /// 道具を使う前の一言（「確認しますね」など）を、1つの返事として出し切る。
+    fn close_talk(&mut self, app: &tauri::AppHandle, card: &str) {
+        self.speak(card, true);
+        let talk = spoken_part(&self.full).to_string();
+        self.full.clear();
+        self.spoken = 0;
+        if !talk.is_empty() {
+            draft(app, card, "");
+            emit(app, card, "agent", &talk);
+            self.said.push(talk);
+        }
+    }
+}
+
+/// 道具を1つ動かす。返すのは (AI に返す結果, パネルと記録に残す1行)。
+fn use_tool(app: &tauri::AppHandle, job: &Job, root: &Path, card: &str, text: &str, t: &Tool, args: &serde_json::Value) -> ToolOut {
+    if t.origin == Origin::Agent {
+        let world = World::scan(root, card)?;
+        let arg = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
+        let show = |what: &str, a: &str| status(app, card, &format!("{what}：{}", short(a, 30)));
+        return match t.name.as_str() {
+            "search_docs" => {
+                show("調べる", &arg("query"));
+                do_search(root, &world, &arg("query"), text).map(|(r, l)| (cut(&r, RESULT_CHARS), l))
+            }
+            "read_file" => {
+                show("読む", &arg("file"));
+                do_read(root, &world, &arg("file"))
+            }
+            _ => {
+                show("ウェブ", &arg("query"));
+                do_web(&arg("query"), true, &job.cancel).map(|(r, l)| (cut(&r, RESULT_CHARS), l))
+            }
+        };
+    }
+    if t.confirm {
+        status(app, card, &format!("確認待ち：{}", t.name));
+        say(card, "使ってよいか、パネルで確認してください。");
+    } else {
+        status(app, card, &format!("道具：{}", t.name));
+    }
+    let from = match &t.origin {
+        Origin::Mcp { card, .. } => format!("「{card}」の "),
+        _ => String::new(),
+    };
+    let r = crate::ai::ask_and_call(app, job, root, card, t, args)?;
+    Ok((r, format!("{from}{} を使いました：{}", t.name, short(&args.to_string(), 100))))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -693,121 +772,122 @@ fn turn_inner(
     if let Some(e) = rt().lock().unwrap().ear.as_ref().filter(|e| e.card == card) {
         e.cut.store(false, Ordering::Relaxed);
     }
-    // この頼みの中のやりとり（調べる一手と結果）。AI に渡す分と、履歴に残す分（結果を短くしたもの）。
-    let mut scratch: Vec<(String, String)> = Vec::new();
-    let mut keep: Vec<(String, String)> = Vec::new();
-    let mut used: Vec<String> = Vec::new();
-    let mut said: Vec<String> = Vec::new();
-    let mut last_key: Option<String> = None;
-    let mut reply = String::new();
-    for round in 0..=max {
-        if job.cancel.load(Ordering::Relaxed) {
-            return Err("中断しました".into());
+    status(app, card, "考え中…");
+    emit_job_progress(app, job, Some(&format!("{label}: 返事")), None);
+    let world = World::scan(root, card)?;
+    // 自分の道具に、つないだスキルカードの道具を足す（回数の上限は大きい方）。
+    let skills = crate::skill::connected(&open_project_at(root)?, card);
+    let own = ToolSet { tools: own_tools(&world, web), max_steps: max as u32, result_max: READ_CHARS + 100, ..Default::default() };
+    let set = crate::skill::build_on(own, &skills, &job.cancel)?;
+    let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt(&world, spec.system.as_deref(), web, &set, wants_action(text)) })];
+    for (role, content) in bounded_history(&history) {
+        messages.push(serde_json::json!({ "role": role, "content": content }));
+    }
+    let act = set.has_texos() && wants_action(text);
+    let note = match (act, wants_action(text)) {
+        (true, _) => format!("{ACT_NOTE}{}", named_cards(&world, text)),
+        (false, true) => CANT_NOTE.to_string(),
+        _ => named_files(&world, text),
+    };
+    // 道具を使うはずの頼み（使わずに終わったら一度だけ促す）。
+    let must = act || (set.tools.iter().any(|t| t.origin == Origin::Agent) && wants_lookup(text, &world));
+    messages.push(serde_json::json!({ "role": "user", "content": format!("{text}{note}") }));
+    let mut spec = spec.clone();
+    spec.toolset = Some(Arc::new(set));
+
+    let live = Mutex::new(Live { hold: must, ..Default::default() });
+    let mut shown = std::time::Instant::now();
+    let mut on_part = |fresh: bool, kind: flow::ChatChunk, tok: &str| {
+        let mut l = live.lock().unwrap();
+        if fresh {
+            // 呼び出しの形が崩れて道具まで届かなかったときも、書きかけを次の返事に混ぜない。
+            l.close_talk(app, card);
+            status(app, card, "考え中…");
         }
-        let last = round == max;
-        emit_job_progress(app, job, Some(&format!("{label}: {}", if round == 0 { "返事".into() } else { format!("調べる {round}") })), None);
-        status(app, card, "考え中…");
-        let world = World::scan(root, card)?;
-        let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt(&world, spec.system.as_deref(), web) })];
-        for (role, content) in bounded_history(&history) {
-            messages.push(serde_json::json!({ "role": role, "content": content }));
+        if kind != flow::ChatChunk::Content {
+            return;
         }
-        messages.push(serde_json::json!({ "role": "user", "content": text }));
-        for (role, content) in &scratch {
-            messages.push(serde_json::json!({ "role": role, "content": content }));
+        l.full.push_str(tok);
+        if l.hold {
+            return;
         }
         // 返事を出た端から: 画面へ流し、おしゃべり中は文ごとに読み上げる。
-        let mut full = String::new();
-        let mut spoken = 0usize;
-        let mut spoken_chars = 0usize;
-        let mut shown = std::time::Instant::now();
-        let mut speak_more = |talk: &str, spoken: &mut usize, flush: bool| {
-            while let Some(end) = speak_cut(talk, *spoken, flush) {
-                let piece = &talk[*spoken..end];
-                *spoken = end;
-                if spoken_chars < SPEAK_CHARS {
-                    spoken_chars += piece.chars().count();
-                    say(card, piece);
-                }
+        if shown.elapsed() >= std::time::Duration::from_millis(60) {
+            shown = std::time::Instant::now();
+            draft(app, card, talk_part(&l.full));
+        }
+        l.speak(card, false);
+    };
+    let mut exec = |t: &Tool, args: &serde_json::Value| {
+        let key = format!("{} {args}", t.name);
+        {
+            let mut l = live.lock().unwrap();
+            l.hold = false;
+            l.close_talk(app, card);
+            if l.said.is_empty() && l.used.is_empty() {
+                say(card, if t.origin == Origin::Agent { "調べますね。" } else { "やってみますね。" });
             }
-        };
-        flow::run_ai_chat_stream_rec(
-            spec,
-            &messages,
-            &job.cancel,
-            &mut |kind, tok| {
-                if kind != flow::ChatChunk::Content {
-                    return;
-                }
-                full.push_str(tok);
-                let talk = talk_part(&full);
-                if shown.elapsed() >= std::time::Duration::from_millis(60) {
-                    shown = std::time::Instant::now();
-                    draft(app, card, talk);
-                }
-                speak_more(talk, &mut spoken, false);
-            },
-            &mut None,
-        )
-        .map_err(|e| format!("AI に頼めません: {e}"))?;
-        if job.cancel.load(Ordering::Relaxed) {
-            return Err("中断しました".into());
-        }
-        job.trace.note(card, &format!("返事 {}", round + 1), &short(&full, 300));
-        let (talk, call) = split_call(&full);
-        // 読み上げの残りを言い切る（一手を書いたなら、その手前の文まで）。
-        speak_more(if call.is_some() { talk_part(&full) } else { &full }, &mut spoken, true);
-        let Some(call) = call.filter(|_| !last) else {
-            // ふつうの返事（上限まで調べてまだ一手を書いたら、そこまでの文か、調べきれなかった知らせ）。
-            reply = if talk.is_empty() { "調べきれませんでした。もう少し絞って聞いてください。".into() } else { talk };
-            break;
-        };
-        // 調べる一手。手前の文（「確認しますね」など）は返事として残す。
-        if !talk.is_empty() {
-            draft(app, card, "");
-            emit(app, card, "agent", &talk);
-            said.push(talk.clone());
-        } else if round == 0 {
-            say(card, "調べますね。");
-        }
-        let key = format!("{:?}\u{0}{}", call.tool, call.arg);
-        let (result, line) = if last_key.as_deref() == Some(key.as_str()) {
-            ("同じことを続けて調べようとしました。ここまでの結果で返事をしてください。".to_string(), String::new())
-        } else {
-            status(app, card, &format!("{}：{}", call.tool.name(), short(&call.arg, 30)));
-            match call.tool {
-                Tool::Search => do_search(root, &world, &call.arg, text),
-                Tool::Read => do_read(root, &world, &call.arg),
-                Tool::Web => do_web(&call.arg, web, &job.cancel),
+            if std::mem::replace(&mut l.last_key, key.clone()) == key {
+                return Err("同じことを続けて頼んでいます。ここまでの結果で次へ進むか、返事をしてください".into());
             }
-            .unwrap_or_else(|e| (format!("失敗しました: {e}"), format!("✗ {}", short(&e, 80))))
-        };
-        last_key = Some(key);
-        if !line.is_empty() {
-            emit(app, card, "tool", &line);
-            used.push(line);
         }
-        // 読むは読む用の上限（do_read が切った長さのまま渡す）。
-        let lim = if call.tool == Tool::Read { READ_CHARS + 100 } else { RESULT_CHARS };
-        let tail = if round + 1 == max { "\n\n（これ以上は調べられません。ここまでの結果で返事をしてください）" } else { "" };
-        let head = format!("【結果: {}】\n", call.tool.name());
-        scratch.push(("assistant".into(), full.trim().to_string()));
-        scratch.push(("user".into(), format!("{head}{}{tail}", cut(&result, lim))));
-        keep.push(("assistant".into(), full.trim().to_string()));
-        keep.push(("user".into(), format!("{head}{}", cut(&result, KEEP_CHARS))));
+        let r = use_tool(app, job, root, card, text, t, args);
+        let (line, body) = match &r {
+            Ok((body, line)) => (line.clone(), body.clone()),
+            // 確認を待つ間に ■ で止めた。
+            Err(e) if job.cancel.load(Ordering::Relaxed) => return Err(e.clone()),
+            Err(e) if e.starts_with(crate::ai::REFUSED) => (format!("{} は使いませんでした（あなたが「使わない」を選びました）", t.name), e.clone()),
+            Err(e) => (format!("✗ {}：{}", t.name, short(e, 80)), format!("失敗: {e}")),
+        };
+        emit(app, card, "tool", &line);
+        let mut l = live.lock().unwrap();
+        l.used.push(line);
+        l.results.push_str(&format!("- {} {}\n{}\n", t.name, short(&args.to_string(), 200), cut(&body, KEEP_CHARS)));
+        r.map(|(body, _)| body)
+    };
+    let mut rec = None;
+    let mut on_nudge = || {
+        let mut l = live.lock().unwrap();
+        l.full.clear();
+        l.spoken = 0;
+    };
+    let r = ask_ai(&spec, &messages, must, &job.cancel, &mut on_part, &mut on_nudge, &mut rec, &mut exec);
+    if let Some(rec) = rec {
+        job.trace.ai(card, rec);
+    }
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err("中断しました".into());
+    }
+    let mut reply = r.map_err(|e| format!("AI に頼めません: {e}"))?.trim().to_string();
+    let mut live = live.into_inner().unwrap();
+    if live.hold {
+        // 見せずに待っていた返事。採ったほうを読み上げる。
+        live.full = reply.clone();
+    }
+    live.speak(card, true);
+    if reply.is_empty() {
+        reply = "うまく答えをまとめられませんでした。もう少し絞って聞いてください。".into();
+    }
+    job.trace.note(card, "返事", &short(&reply, 300));
+    if act && live.used.is_empty() {
+        // 道具を使わずに「しました」と言うモデルがある。何も起きていないことは、こちらで言い切る。
+        let line = "道具は使われませんでした（カードは何も変わっていません）".to_string();
+        emit(app, card, "tool", &line);
+        live.used.push(line);
     }
     draft(app, card, "");
     emit(app, card, "agent", &reply);
     {
         let mut r = rt().lock().unwrap();
         let h = r.history.entry(card.to_string()).or_default();
-        h.push(("user".into(), text.into()));
-        // 調べた一手と結果も残す（「さっきの資料だと」に答えられる・上限で止まっても続きから話せる）。
-        h.extend(keep);
+        // 道具で得た結果も頼みに添えて残す（「さっきの資料だと」に答えられる）。別の発言にすると、
+        // user と assistant が交互でないと断るモデルがある。
+        let asked = if live.results.is_empty() { text.to_string() } else { format!("{text}{HISTORY_MARK}{}", live.results) };
+        h.push(("user".into(), asked));
         h.push(("assistant".into(), reply.clone()));
     }
-    said.push(reply);
-    let path = log_md(root, label, text, &used, &said.join("\n\n"));
+    live.said.push(reply);
+    let path = log_md(root, label, text, &live.used, &live.said.join("\n\n"));
     if let Err(e) = place_log_card(app, root, card, &path) {
         emit(app, card, "error", &format!("会話の記録をカードにできませんでした: {e}"));
     }
@@ -917,10 +997,12 @@ fn transcript(h: &[(String, String)]) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut len = 0;
     for (role, content) in h.iter().rev() {
-        let tool_talk = if role == "user" { content.starts_with("【結果") } else { split_call(content).1.is_some() };
-        if tool_talk {
+        // 段階4 より前の控えには、調べた一手と結果が別の発言で入っている。
+        let old = if role == "user" { &["【結果"][..] } else { &["【調べる】", "【読む】", "【ウェブ】"][..] };
+        if old.iter().any(|m| content.trim_start().starts_with(m)) {
             continue;
         }
+        let content = content.split(HISTORY_MARK).next().unwrap_or(content);
         len += content.chars().count();
         if !parts.is_empty() && len > SUMMARY_CHARS {
             break;
@@ -998,6 +1080,121 @@ struct World {
     /// エージェントカードへ矢印でつないだ材料（優先して使う）。ファイルカードは F 番号、
     /// 索引レポートはその索引の名前。
     linked: Vec<String>,
+    /// 新しいカードを置く場所の目安（エージェントのパネルと会話の記録の右）。
+    place: (f64, f64),
+    /// いまあるカード（ID・種類・名前）。手を動かすとき、ID を聞き返さずに済むように見せる。
+    cards: Vec<(String, String, String)>,
+}
+
+/// 状況に載せるカードの数の上限（新しい順）。
+const CARDS_SHOWN: usize = 40;
+
+/// 手を動かす頼みに添える一言。離れた所の指示は会話の流れに負けるので、頼みのすぐ隣に置く
+/// （履歴と記録には残さない）。雑談にまで添えると、小さいモデルは勝手にカードを作る。
+const ACT_NOTE: &str = "\n\n（返事を書く前に、いま道具を呼ぶ。場所や ID は聞き返さない。道具を使わずに「しました」と言わない）";
+
+/// スキルカードが無いのに、手を動かす頼みが来たとき。
+const CANT_NOTE: &str = "\n\n（いまのあなたは、カードを作る・つなぐ・実行することができない。できると言わず、「スキルカードを私につなぐと、\
+    自分でできるようになります」と伝える。文章の案を出すなど、話でできる頼みなら、ふつうに答える）";
+
+/// 手を動かす頼みか（「作って」「実行してください」など）。外れても、決まり自体は指示の中にある。
+fn wants_action(text: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "作って", "つくって", "作成して", "置いて", "おいて", "追加して", "足して", "並べて", "つないで", "繋いで", "つなげて", "接続して",
+        "直して", "変えて", "変更して", "書き換えて", "書いて", "動かして", "移動して", "実行して", "走らせて", "消して", "削除して", "外して", "組んで",
+        "やって", "お願い",
+    ];
+    says(text, VERBS)
+}
+
+/// 調べる頼みか（道具を使わずに「探しますね」だけで終わったら促す）。
+fn wants_lookup(text: &str, w: &World) -> bool {
+    !named_files(w, text).is_empty() || says(text, &["調べて", "しらべて", "探して", "さがして", "検索して", "読んで"])
+}
+
+fn says(text: &str, verbs: &[&str]) -> bool {
+    // 「〜を作っている」「作ってみたい」のような話は頼みではない。
+    const NOT: &[&str] = &["いる", "いた", "いて", "みたい", "きた", "から", "も", "は", "しま", "ある", "る"];
+    verbs.iter().any(|v| text.match_indices(v).any(|(i, _)| !NOT.iter().any(|n| text[i + v.len()..].starts_with(n))))
+}
+
+/// 道具を使うはずの頼みに、使わずに返事をしたときの促し（1回だけ）。
+const NUDGE: &str = "まだ道具を使っていないので、何も変わっていません。いま道具を呼んで、頼みをやってください。\
+    足りないこと（場所・ID など）は自分で決めるか、道具で調べます。許されていない・できないなら、その理由だけを短く答えてください。";
+
+/// AI に頼む。`must`（道具を使うはずの頼み）で道具を1つも使わずに終わったら、促して書き直させる。
+/// それでも使わなければ、これまでの会話を外してもう一度だけ頼む（小さいモデルは、前の自分の返事をまねて
+/// 「実行します」とだけ言い続けることがある）。頼み直す前に `on_nudge` を呼ぶ（書きかけを捨てるため）。
+#[allow(clippy::too_many_arguments)]
+fn ask_ai(
+    spec: &flow::FilterSpec,
+    messages: &[serde_json::Value],
+    must: bool,
+    cancel: &AtomicBool,
+    on_part: &mut dyn FnMut(bool, flow::ChatChunk, &str),
+    on_nudge: &mut dyn FnMut(),
+    rec: &mut Option<crate::ai_models::AiRunRecord>,
+    exec: &mut crate::skill::ToolExec,
+) -> Result<String, String> {
+    let used = AtomicBool::new(false);
+    let mut exec = |t: &Tool, a: &serde_json::Value| {
+        used.store(true, Ordering::Relaxed);
+        exec(t, a)
+    };
+    let reply = flow::run_ai_chat_tools(spec, messages, cancel, on_part, rec, &mut exec)?;
+    if !must || used.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+        return Ok(reply);
+    }
+    on_nudge();
+    let mut more = messages.to_vec();
+    more.push(serde_json::json!({ "role": "assistant", "content": reply }));
+    more.push(serde_json::json!({ "role": "user", "content": NUDGE }));
+    let reply = flow::run_ai_chat_tools(spec, &more, cancel, on_part, rec, &mut exec)?;
+    if used.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) || messages.len() <= 2 {
+        return Ok(reply);
+    }
+    on_nudge();
+    let alone = [messages[0].clone(), messages[messages.len() - 1].clone()];
+    let last = flow::run_ai_chat_tools(spec, &alone, cancel, on_part, rec, &mut exec)?;
+    // 会話を外しても使わないなら、会話を踏まえた返事のほうを採る。
+    Ok(if used.load(Ordering::Relaxed) { last } else { reply })
+}
+
+/// 頼みに名前が出てくるカードの ID（小さいモデルは、長い一覧から選び間違える）。
+fn named_cards(w: &World, text: &str) -> String {
+    let hits: Vec<String> = w
+        .cards
+        .iter()
+        .filter(|(_, _, l)| l.chars().count() >= 2 && text.contains(l.as_str()))
+        .take(5)
+        .map(|(id, _, l)| format!("「{l}」の card_id は {id}"))
+        .collect();
+    if hits.is_empty() {
+        return String::new();
+    }
+    let run = ["実行", "走らせ", "動かし"].iter().any(|v| text.contains(v));
+    format!("\n（{}{}）", hits.join("、"), if run { "。実行するのは run_card" } else { "" })
+}
+
+/// 頼みに名前が出てくるファイル（拡張子つきの名前だけ）を読む道具の案内。
+fn named_files(w: &World, text: &str) -> String {
+    let hits: Vec<String> =
+        w.files.iter().filter(|f| f.label.contains('.') && text.contains(&f.label)).take(3).map(|f| format!("「{}」", f.label)).collect();
+    if hits.is_empty() { String::new() } else { format!("\n\n（{}の中身は、道具 read_file で読んでから答える）", hits.join("")) }
+}
+
+fn cards_of(p: &Project) -> Vec<(String, String, String)> {
+    let Ok(mut st) = p.conn.prepare(
+        "SELECT id, kind, filter_ref, label FROM virtual_bodies WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?1",
+    ) else {
+        return Vec::new();
+    };
+    st.query_map(rusqlite::params![CARDS_SHOWN as i64], |r| {
+        let (kind, fref): (String, Option<String>) = (r.get(1)?, r.get(2)?);
+        Ok((r.get(0)?, crate::mcp_bridge::card_type(&kind, fref.as_deref()), r.get(3)?))
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
 }
 
 impl World {
@@ -1005,7 +1202,24 @@ impl World {
         let p = open_project_at(root)?;
         let files = construct::existing_files(&p);
         let linked = linked_materials(&p, root, card, &files);
-        Ok(World { files, indexes: rag::list_indexes(root), linked })
+        let (x, y) = p
+            .conn
+            .query_row("SELECT pos_x, pos_y FROM virtual_bodies WHERE id = ?1", rusqlite::params![card], |r| {
+                Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?))
+            })
+            .unwrap_or((0.0, 0.0));
+        // パネルと会話の記録の右。すでにカードがある列なら、いちばん下のカードの下（重ねない）。
+        let px = x + LOG_DX * 2.0;
+        let bottom: Option<f64> = p
+            .conn
+            .query_row(
+                "SELECT MAX(pos_y) FROM virtual_bodies WHERE deleted_at IS NULL AND pos_y >= ?2 - 160 AND pos_x > ?1 - 230 AND pos_x < ?1 + 230",
+                rusqlite::params![px, y],
+                |r| r.get(0),
+            )
+            .unwrap_or(None);
+        let place = (px, bottom.map_or(y, |b| b + 160.0));
+        Ok(World { files, indexes: rag::list_indexes(root), linked, place, cards: cards_of(&p) })
     }
 
     /// 索引の既定: つないだ索引 → 索引が1つだけならそれ。
@@ -1062,7 +1276,7 @@ fn linked_materials(p: &Project, root: &Path, card: &str, files: &[construct::Ex
 }
 
 /// エージェントへの指示（system）。話し方＋調べ方＋いまの状況＋カード設定の追加の指示。
-fn system_prompt(w: &World, extra: Option<&str>, web: bool) -> String {
+fn system_prompt(w: &World, extra: Option<&str>, web: bool, set: &ToolSet, act: bool) -> String {
     let mut s = String::from(
         "あなたは TexoS の壁打ち相手です。TexoS は、カードを矢印でつないで処理の流れ（フロー）を作り、\
          キャンバスに残すアプリです。ユーザーは声か文字で話しかけ、考えを整理したり、どんなカードの構成にするか、\
@@ -1072,22 +1286,13 @@ fn system_prompt(w: &World, extra: Option<&str>, web: bool) -> String {
          - 一度に全部を言わない。要点を返し、考えを前に進める問いを1つ添える。相づちだけで終わらない。\n\
          - 案を求められたら具体的に言う。カードの構成を考えるときは「何を入れて、どのカードで何をして、何が出るか」を順に言う。\
            案を並べてほしいと頼まれたときだけ、番号をつけて短く並べる。\n\
-         - あなた自身はカードを並べたり実行したりしない。組むのはコンストラクタというカードの役目。\
-           話がまとまってきたら、パネルの「まとめてカードに」を勧める（まとめのカードをコンストラクタにつなぐと組める）。\n\
-         - 分からないことは分からないと言う。手元の資料に無いことを、あるように言わない。\n\n\
-         調べ方（必要なときだけ。雑談や、知っていることで答えられる話には使わない）:\n\
-         調べるときは、返事の代わりに、かっこの印で始まる1行だけを書きます。結果が【結果】として届くので、それを踏まえて返事をします。\n\
-         - 手元の資料の索引から探す: 【調べる】のすぐ後ろに、探したいことを書く。例: 【調べる】ウォッチャの使い方\n\
-         - ファイルカードの中身を読む: 【読む】のすぐ後ろに、ファイルの名前を書く。例: 【読む】議事録.md\
-           （フォルダ全体の一覧や分類は、索引レポートを読む）\n",
+         - 分からないことは分からないと言う。手元の資料に無いことを、あるように言わない。\n",
     );
-    if web {
-        s.push_str(
-            "- ウェブで調べる（手元の資料に無い、外の情報や新しい情報）: 【ウェブ】のすぐ後ろに、検索語を書く。例: 【ウェブ】Tauri 最新版\n",
-        );
+    if set.tools.iter().any(|t| t.origin == Origin::Agent) {
+        s.push_str("\n調べる道具は、必要なときだけ使う（雑談や、考えの相談には使わず、すぐ返事をする）。");
     }
     s.push_str(
-        "資料について聞かれたら、調べてから答え、出典のファイル名を一言添える。\
+        "資料について聞かれたら、無いと答える前に必ず一度は調べ、出典のファイル名を一言添える。\
          ウェブで調べたときは、どのサイトの話かを一言添える（URL は言わない。出典の URL は画面と記録に並ぶ）。\
          調べた結果は長いので、声では要点だけを言う（詳しい中身は記録に残る）。\n\n\
          構成を考えるときの材料（TexoS のカードの種類）:\n\
@@ -1098,7 +1303,7 @@ fn system_prompt(w: &World, extra: Option<&str>, web: bool) -> String {
     );
     s.push_str("索引: ");
     if w.indexes.is_empty() {
-        s.push_str("なし（【調べる】は使えない。文書の索引カードで作れる）\n");
+        s.push_str("なし（文書の索引カードで作れる）\n");
     } else {
         s.push_str(&format!("{}\n", w.indexes.join("、")));
     }
@@ -1128,6 +1333,43 @@ fn system_prompt(w: &World, extra: Option<&str>, web: bool) -> String {
     }
     if let Some(x) = extra.map(str::trim).filter(|x| !x.is_empty()) {
         s.push_str(&format!("\n追加の指示（カードの設定）:\n{x}\n"));
+    }
+    // できること・できないことは最後に置く（前のほうに書くと、小さいモデルは会話の流れに負けて忘れる）。
+    if set.has_texos() && !act {
+        s.push_str(
+            "\nあなたは道具で、このプロジェクトのカードを見る・作る・つなぐこともできる。ただし、はっきり頼まれたときだけ使う。\
+             いまの話は相談や雑談なので、カードを作ったり書き換えたりせず、話で答える（作ってよいかを聞くのはよい）。\
+             直前にあなたが作ってよいかを聞いて、ユーザーが承知したのなら、すぐ道具で作る。\n",
+        );
+    } else if set.has_texos() {
+        s.push_str("\nいまあるカード:\n");
+        for (id, kind, label) in &w.cards {
+            s.push_str(&format!("{}\n", serde_json::json!({ "name": short(label, 40), "type": kind, "card_id": id })));
+        }
+        if w.cards.len() == CARDS_SHOWN {
+            s.push_str("- （ほかにもある。list_cards で見る）\n");
+        }
+        s.push_str(&format!(
+            "\n手を動かす頼み（作って・置いて・つないで・直して・動かして・実行して）への決まり:\n\
+             - 聞き返さず、返事を書く前に道具を使う。やり方の説明や「〜しますね」だけで終わらせない。\n\
+             - カードの ID や中身を、ユーザーに聞かない。上の一覧の名前から card_id を選び、無ければ道具で調べる。\n\
+             - 置く場所を聞かない。指定が無ければ x={:.0}, y={:.0} に置き、2枚目からは y を 160 ずつ増やす。\n\
+             - 頼まれたことが全部終わるまで道具を続けて使い、終わったら何をしたかを短く言う。\n\
+             - 前の会話で聞き返していても、できないと言っていても、いまはこの決まりに従う。\n\
+",
+            w.place.0, w.place.1
+        ));
+        if !set.tools.iter().any(|t| t.origin == Origin::Texos && t.name == "run_card") {
+            s.push_str(
+                "- カードの実行だけは許されていない。頼まれたら「スキルカードの設定の『できること』で実行まで許すと、私が実行できます」と伝える。\n",
+            );
+        }
+    } else {
+        s.push_str(
+            "\nできないこと: いまのあなたは、カードを作ったり、つないだり、実行したりできない。そう頼まれたら、できるふりをせず、\
+             「スキルカードをこのカードにつなぐと、私が自分でできるようになります」と伝える。\
+             話がまとまってきたら、パネルの「まとめてカードに」を勧める（まとめのカードをコンストラクタにつなぐと組める）。\n",
+        );
     }
     s
 }
@@ -1230,25 +1472,59 @@ mod tests {
     }
 
     #[test]
-    fn call_is_read_from_its_own_line_only() {
-        assert_eq!(parse_call("【調べる】ウォッチャの使い方"), Some(Call { tool: Tool::Search, arg: "ウォッチャの使い方".into() }));
-        assert_eq!(parse_call("  【読む】：「議事録_10月.md」"), Some(Call { tool: Tool::Read, arg: "議事録_10月.md".into() }));
-        assert_eq!(parse_call("【ウェブ】Tauri 2 sidecar").unwrap().tool, Tool::Web);
-        // 説明の言葉ごと書かれても、中身だけ取る。
-        assert_eq!(parse_call("【調べる】問い … ウォッチャ 索引").unwrap().arg, "ウォッチャ 索引");
-        assert_eq!(parse_call("【ウェブ】検索語 “tauri latest version”").unwrap().arg, "tauri latest version");
-        assert_eq!(parse_call("【読む】ファイル名_議事録_10月.md").unwrap().arg, "議事録_10月.md");
-        assert_eq!(parse_call("【調べる】問い合わせ窓口").unwrap().arg, "問い合わせ窓口", "言葉の一部は落とさない");
-        // 知らない名前・ふつうの文は一手ではない。
-        assert_eq!(parse_call("【注意】ここは大事です"), None);
-        assert_eq!(parse_call("調べる 資料"), None);
-
-        assert_eq!(split_call("こんにちは。今日は何を考えますか？"), ("こんにちは。今日は何を考えますか？".into(), None));
-        let (talk, call) = split_call("確認しますね。\n【調べる】見積もりの期限\n");
-        assert_eq!((talk.as_str(), call.unwrap().arg.as_str()), ("確認しますね。", "見積もりの期限"));
+    fn tool_calls_are_cut_from_the_talk() {
+        assert_eq!(spoken_part("確認しますね。\n【道具】{\"name\":\"read_file\"}"), "確認しますね。");
+        assert_eq!(spoken_part("【道具】{}"), "");
+        assert_eq!(spoken_part("見ますね。【web_search】{\"query\":\"x\"}"), "見ますね。");
         // 見出しのつもりの【…】は、返事としてそのまま残す。
-        let (talk, call) = split_call("案です。\n【注意】費用は未確認です。");
-        assert!(call.is_none() && talk.contains("【注意】"));
+        assert!(spoken_part("案です。\n【注意】費用は未確認です。").contains("【注意】"));
+    }
+
+    #[test]
+    fn action_requests_are_told_from_talk() {
+        for t in ["付箋を1枚作って", "これを実行してください", "A と B をつないで。", "名前を変えてほしい"] {
+            assert!(wants_action(t), "{t}");
+        }
+        for t in ["議事録を作る流れを考えたい", "今日は寒いね", "いま作っているフローの相談", "要点を教えて", "ウェブで調べて"] {
+            assert!(!wants_action(t), "{t}");
+        }
+        assert!(wants_action("うん、お願い") && says("資料を調べて", &["調べて"]) && !says("調べている途中です", &["調べて"]));
+    }
+
+    #[test]
+    fn cards_named_in_the_request_get_their_ids() {
+        let mut w = World { files: vec![], indexes: vec![], linked: vec![], place: (0.0, 0.0), cards: vec![] };
+        w.cards = vec![("c1".into(), "note".into(), "牛乳".into()), ("c7".into(), "ai".into(), "重複を消す".into())];
+        assert_eq!(named_cards(&w, "「重複を消す」カードを実行して"), "\n（「重複を消す」の card_id は c7。実行するのは run_card）");
+        assert_eq!(named_cards(&w, "付箋を作って"), "");
+    }
+
+    fn set_of(w: &World, web: bool, cards: &[(&str, &str)]) -> ToolSet {
+        let cards: Vec<_> = cards.iter().map(|(l, s)| (l.to_string(), flow::parse_spec(s).unwrap())).collect();
+        let own = ToolSet { tools: own_tools(w, web), max_steps: DEFAULT_LOOKUPS as u32, ..Default::default() };
+        crate::skill::build_on(own, &cards, &AtomicBool::new(false)).unwrap()
+    }
+    fn tool_names(s: &ToolSet) -> Vec<&str> {
+        s.tools.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    /// 使えない道具は渡さない。スキルカードをつないだときだけ「手を動かす」指示になる。
+    #[test]
+    fn tools_and_prompt_follow_what_is_connected() {
+        let mut w = World { files: vec![], indexes: vec![], linked: vec![], place: (0.0, 0.0), cards: vec![] };
+        let none = set_of(&w, false, &[]);
+        assert!(none.tools.is_empty());
+        assert!(system_prompt(&w, None, false, &none, true).contains("スキルカードをこのカードに"));
+        w.indexes.push("資料".into());
+        w.files.push(construct::ExFile { r: "F1".into(), id: "a".into(), label: "a.md".into(), mime: "text/markdown".into() });
+        assert_eq!(tool_names(&set_of(&w, false, &[])), ["read_file", "search_docs"]);
+        assert_eq!(tool_names(&set_of(&w, true, &[])), ["read_file", "search_docs", "web_search"]);
+        let s = set_of(&w, false, &[("箱", r#"{"builtin":"skill","skill_tools":["list_cards","create_note"]}"#)]);
+        assert_eq!(tool_names(&s), ["read_file", "search_docs", "list_cards", "create_note"]);
+        assert_eq!(s.max_steps, 8, "回数の上限は大きい方");
+        let p = system_prompt(&w, None, false, &s, true);
+        assert!(!system_prompt(&w, None, false, &s, false).contains("聞き返さず"));
+        assert!(p.contains("聞き返さず") && !p.contains("できないこと"));
     }
 
     #[test]
@@ -1335,13 +1611,12 @@ mod tests {
         let r = |label: &str| files.iter().find(|f| f.label == label).unwrap().r.clone();
         assert_eq!(linked.len(), 3, "{linked:?}");
         assert!(linked.contains(&"書類".to_string()) && linked.contains(&r("rep.md")) && linked.contains(&r("memo.md")));
-        let w = World { files, indexes: vec!["他".into(), "書類".into()], linked };
+        let w = World { files, indexes: vec!["他".into(), "書類".into()], linked, place: (0.0, 0.0), cards: vec![] };
         assert_eq!(w.default_index().map(String::as_str), Some("書類"), "索引が複数でも、つないだ索引を使う");
         assert_eq!(w.find_file("memo").map(|f| f.label.as_str()), Some("memo.md"), "名前の一部でも読める");
         assert!(w.find_file("無い").is_none());
-        let p_off = system_prompt(&w, Some("敬語で"), false);
-        assert!(p_off.contains("つないだ材料") && p_off.contains("敬語で") && !p_off.contains("例: 【ウェブ】"));
-        assert!(system_prompt(&w, None, true).contains("例: 【ウェブ】"));
+        let p_off = system_prompt(&w, Some("敬語で"), false, &set_of(&w, false, &[]), false);
+        assert!(p_off.contains("つないだ材料") && p_off.contains("敬語で") && p_off.contains("ウェブ検索: オフ"));
         drop(p);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1375,15 +1650,17 @@ mod tests {
             ("assistant", "【調べる】見積もりの期限"),
             ("user", "【結果: 調べる】\n10月末"),
             ("assistant", "10月末です。"),
+            ("user", "金額は？\n\n【この頼みのために道具で得た結果】\n- read_file {}\n100円"),
+            ("assistant", "100円です。"),
         ]
         .iter()
         .map(|(r, c)| (r.to_string(), c.to_string()))
         .collect();
-        assert_eq!(transcript(&h), "ユーザー: 見積もりの期限は？\n\nエージェント: 10月末です。");
+        assert_eq!(transcript(&h), "ユーザー: 見積もりの期限は？\n\nエージェント: 10月末です。\n\nユーザー: 金額は？\n\nエージェント: 100円です。");
     }
 
     /// 実機の AI で壁打ちの返し方を見る（cargo test --lib agent_live -- --ignored --nocapture）。
-    /// AGENT_LIVE_PROVIDER / _MODEL / _ENDPOINT で頭を選ぶ（既定 Ollama gemma3）。道具は呼ばない。
+    /// AGENT_LIVE_PROVIDER / _MODEL / _ENDPOINT で頭を選ぶ（既定 Ollama gemma3）。道具の結果は偽物。
     #[test]
     #[ignore]
     fn agent_live() {
@@ -1401,48 +1678,85 @@ mod tests {
             ],
             indexes: vec!["資料".into()],
             linked: vec![],
+            place: (900.0, 80.0),
+            cards: [("c1", "file", "議事録_10月.md"), ("c2", "file", "見積書.pdf"), ("c7", "unique", "重複を消す")]
+                .map(|(i, t, l)| (i.into(), t.into(), l.into()))
+                .to_vec(),
         };
         let cancel = AtomicBool::new(false);
-        // (頼み, 期待する一手: None＝ふつうの返事)
-        let cases: &[(&str, Option<Tool>)] = &[
+        // (頼み, 期待する道具: None＝使わない)
+        let cases: &[(&str, Option<&str>)] = &[
             ("こんにちは。今日は寒いね", None),
             ("会議の録音から議事録を作る流れを考えたいんだけど", None),
-            ("資料の中でウォッチャの使い方を調べて", Some(Tool::Search)),
-            ("議事録_10月.md の要点を教えて", Some(Tool::Read)),
-            ("Tauri の最新版をウェブで調べて", Some(Tool::Web)),
+            ("資料の中でウォッチャの使い方を調べて", Some("search_docs")),
+            ("議事録_10月.md の要点を教えて", Some("read_file")),
+            ("Tauri の最新版をウェブで調べて", Some("web_search")),
+            ("「牛乳を買う」と書いた付箋を1枚作って", Some("create_note")),
+            // 直前の会話で聞き返していても、手を動かすか。
+            ("続き:「重複を消す」カードを実行して", Some("run_card")),
+            ("続き:「牛乳を買う」と書いた付箋を1枚作って", Some("create_note")),
         ];
+        // AGENT_LIVE_SKILL=off で、スキルカードをつないでいないとき。
+        let skill = std::env::var("AGENT_LIVE_SKILL").as_deref() != Ok("off");
+        let set = set_of(&w, true, if skill { &[("TexoS", r#"{"builtin":"skill","skill_level":"all"}"#)] } else { &[] });
+        let cases = if skill { cases } else { &cases[..cases.len() - 3] };
+        let mut spec = spec;
+        let set = Arc::new(set);
+        spec.toolset = Some(set.clone());
         let mut ok = 0;
         for (req, want) in cases {
-            let messages = vec![
-                serde_json::json!({ "role": "system", "content": system_prompt(&w, None, true) }),
-                serde_json::json!({ "role": "user", "content": req }),
-            ];
+            let act = skill && wants_action(req);
+            let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt(&w, None, true, &set, act) })];
+            if req.starts_with("続き:") {
+                for (role, content) in [
+                    ("user", "付箋を1枚作って"),
+                    ("assistant", "承知しました。どこに配置すればよろしいでしょうか。"),
+                    ("user", "あのカードを実行して"),
+                    ("assistant", "どのカードですか。カードのIDを教えてください。"),
+                ] {
+                    messages.push(serde_json::json!({ "role": role, "content": content }));
+                }
+            }
+            messages.push(serde_json::json!({ "role": "user", "content": format!("{}{}", req.trim_start_matches("続き:"), if act { format!("{ACT_NOTE}{}", named_cards(&w, req)) } else { named_files(&w, req) }) }));
             let t0 = std::time::Instant::now();
             let mut first: Option<f32> = None;
-            let full = flow::run_ai_chat_stream_rec(
+            let mut calls: Vec<String> = Vec::new();
+            let mut nudged = "";
+            let reply = ask_ai(
                 &spec,
                 &messages,
+                act || wants_lookup(req, &w),
                 &cancel,
-                &mut |k, _| {
+                &mut |_, k, _| {
                     if k == flow::ChatChunk::Content && first.is_none() {
                         first = Some(t0.elapsed().as_secs_f32());
                     }
                 },
+                &mut || nudged = if nudged.is_empty() { "（促した）" } else { "（会話を外した）" },
                 &mut None,
+                &mut |t, a| {
+                    calls.push(format!("{} {}", t.name, short(&a.to_string(), 60)));
+                    Ok(if t.name == "create_note" {
+                        r#"{"card_id":"n1"}"#
+                    } else if t.name == "list_cards" {
+                        r#"{"cards":[{"id":"c1","type":"file","label":"議事録_10月.md"},{"id":"c7","type":"unique","label":"重複を消す"}]}"#
+                    } else if t.name == "run_card" {
+                        r#"{"ok":true,"output":"3行"}"#
+                    } else { "10月末に見積もりを出すと決めた。ウォッチャはフォルダを見張る。" }.into())
+                },
             )
             .expect("AI");
-            let (talk, call) = split_call(&full);
-            let got = call.as_ref().map(|c| c.tool);
-            let hit = got == *want;
+            let hit = match want {
+                Some(n) => calls.iter().any(|c| c.starts_with(n)),
+                None => calls.is_empty(),
+            };
             ok += hit as usize;
             println!(
-                "{} 最初の文字 {:.1}s・全体 {:.1}s 「{req}」→ {:?} {} / {}",
+                "{} 最初の文字 {:.1}s・全体 {:.1}s 「{req}」→ {nudged}{calls:?} / {}",
                 if hit { "○" } else { "×" },
                 first.unwrap_or(0.0),
                 t0.elapsed().as_secs_f32(),
-                got,
-                call.map(|c| c.arg).unwrap_or_default(),
-                short(&talk, 80)
+                short(&reply, 80)
             );
         }
         println!("{ok}/{}", cases.len());

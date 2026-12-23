@@ -411,7 +411,7 @@
     },
     {
       "name": "connect",
-      "description": "矢印を引く（from → to）。処理カード（filter/OUT/IN）が絡めば kind=flow（データの接続）、トリガ・タイマ等が絡めば req（発行）、それ以外は link。同じ矢印が既にあればそれを返す（already_existed）。集約カード（text_concat 等）への入力順は矢印を作った順。role: system＝上流の中身を AI カードの役割（システムプロンプト）にする（入力に数えない・AI カード宛のみ）／previous＝反復カードからの戻り矢印／answer＝付箋から問い合わせカードへの答え／skill＝スキルカードから AI カードへ（道具を持たせる・自動で付く）。when: always|success|failure、carry: input|none は条件付きの矢印。",
+      "description": "矢印を引く（from → to）。処理カード（filter/OUT/IN）が絡めば kind=flow（データの接続）、トリガ・タイマ等が絡めば req（発行）、それ以外は link。同じ矢印が既にあればそれを返す（already_existed）。集約カード（text_concat 等）への入力順は矢印を作った順。role: system＝上流の中身を AI カードの役割（システムプロンプト）にする（入力に数えない・AI カード宛のみ）／previous＝反復カードからの戻り矢印／answer＝付箋から問い合わせカードへの答え／skill＝スキルカードから AI カード・エージェントカードへ（道具を持たせる・自動で付く）。when: always|success|failure、carry: input|none は条件付きの矢印。",
       "inputSchema": {
         "type": "object",
         "required": [

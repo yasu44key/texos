@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { ToolAskBox, useToolAsk, type ToolEvent } from "./ToolAsk";
 
 // エージェントカード（声で壁打ちする相手・agent.rs）のパネル。カードをダブルクリックで開閉する。
 // 頼むと agent_send → backend が返事を出た端から "agent:event"（draft）で送り、書き終わると行（agent）になる。
@@ -265,6 +266,8 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
   const [writing, setWriting] = useState("");
   const [draft, setDraft] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  // V2.4 スキルカードの道具のうち、確認の要るもの。
+  const { asking, setAsking, answer } = useToolAsk(id);
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -298,12 +301,18 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
       listen<Line & { card: string }>("agent:event", (e) => {
         const v = e.payload;
         if (v.card !== id) return;
-        if (v.role === "status") setStatus(v.text);
+        if (v.role === "status") {
+          setStatus(v.text);
+          if (!v.text) setAsking(null); // 終わった・止めた
+        }
         else if (v.role === "draft") setWriting(v.text);
         else {
           if (v.role !== "tool") setWriting("");
           setLines((ls) => [...ls, { role: v.role, text: v.text }].slice(-80));
         }
+      }),
+      listen<ToolEvent>("ai-chat-tool", (e) => {
+        if (e.payload.id === id) setAsking(e.payload.state === "confirm" ? e.payload : null);
       }),
       listen<{ card: string; state: string }>("agent:vad", (e) => {
         if (e.payload.card !== id) return;
@@ -330,7 +339,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [lines, status, writing]);
+  }, [lines, status, writing, asking]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -535,6 +544,7 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
           <div style={{ color: "var(--panel-muted)" }}>
             壁打ちの相手です。考えていることを話してください — カードの構成や進め方を一緒に固めます。
             必要なら手元の資料{web ? "やウェブ" : ""}を調べます。まとまったら「まとめてカードに」で次へ渡せます。
+            スキルカードをつなぐと、カードを作る・つなぐ・動かすところまで頼めます。
           </div>
         )}
         {lines.map((l, i) =>
@@ -563,7 +573,8 @@ export function AgentPanel({ id, label, top, onClose }: { id: string; label: str
             <MiniMd text={writing} />
           </div>
         )}
-        {busy && !writing && <div style={{ color: "var(--panel-muted)", fontStyle: "italic" }}><IconText icon="agent">{status}</IconText></div>}
+        {asking && <ToolAskBox asking={asking} answer={answer} />}
+        {busy && !writing && !asking && <div style={{ color: "var(--panel-muted)", fontStyle: "italic" }}><IconText icon="agent">{status}</IconText></div>}
       </div>
       <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "flex-end" }}>
         <textarea
