@@ -247,6 +247,9 @@ def 同梱する(root: str) -> None:
                  os.path.join(root, "ツール"))
     # ビルダー本体も同梱する（リポジトリへの依存を断つのが目的なので必須）
     shutil.copy2(os.path.join(SCRIPTS, "texos_flow.py"), os.path.join(root, "ツール"))
+    # V2.4: texos_flow.py は内蔵カードの台帳を隣から読む。
+    shutil.copy2(os.path.join(REPO, "src", "catalog", "builtins.json"),
+                 os.path.join(root, "ツール", "texos_catalog.json"))
     print(r"同梱: 組み立てる.py / ツール\texos_agent.py / ツール\texos_flow.py")
 
 

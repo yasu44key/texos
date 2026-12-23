@@ -489,7 +489,8 @@ impl FilterSpec {
         // （終端の「入力がありません」案内の対象外にする）。
         // v1.6: import_new（新規カードを登録）はカードを自分で作る＝出力ペイロードなしが正常。
         // v1.10: voice_send（会話へ送る）も渡すだけで出力なし。
-        if matches!(self.builtin.as_deref(), Some("speak") | Some("import_new") | Some("voice_send")) {
+        // V2.4: 台帳（builtins.json の no_output）から読む。
+        if self.builtin.as_deref().is_some_and(crate::catalog::is_no_output) {
             return true;
         }
         matches!(self.node_kind(), NodeKind::Generator | NodeKind::External)
@@ -877,7 +878,8 @@ pub fn run_builtin(
 /// v1.5.17 P2: 集約実行するビルトインか（全入力を集めて1回実行）。
 /// External の cmd_is_aggregate（CMD の書き方で判定）に対し、こちらは名前で静的に決まる。
 pub fn builtin_is_aggregate(name: &str) -> bool {
-    matches!(name, "text_concat" | "text_diff" | "text_paste")
+    // V2.4: 台帳（src/catalog/builtins.json の aggregate）から読む。
+    crate::catalog::is_aggregate(name)
 }
 
 /// v1.5.17 P2: 集約系ビルトインの実行（標準フィルタ充実検討 §3 第2候補）。

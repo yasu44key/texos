@@ -44,22 +44,8 @@ const LINE_MAX: usize = 8 * 1024 * 1024;
 const IDEM_KEEP: usize = 1000;
 const JOBS_KEEP: usize = 200;
 
-/// MCP から作れる・設定を変えられる内蔵カード（副作用がプロジェクト内に閉じるものだけ）。
-const BUILTINS: &[&str] = &[
-    "text_concat",
-    "text_diff",
-    "text_paste",
-    "text_grep",
-    "text_replace",
-    "text_head",
-    "text_tail",
-    "text_sort",
-    "text_count",
-    "text_cut",
-    "text_convert",
-    "md_codeblock",
-    "tap",
-];
+// MCP から作れる・設定を変えられる内蔵カードは台帳（src/catalog/builtins.json の mcp.creatable）が決める
+// （副作用がプロジェクト内に閉じるものだけ）。V2.4 で BUILTINS 配列から移した。
 /// 内蔵カードの設定で受け付けるキー。
 const BUILTIN_KEYS: &[&str] = &[
     "pattern",
@@ -803,7 +789,7 @@ fn card_type(kind: &str, spec: Option<&str>) -> String {
 /// MCP で設定を変えられる種別か。
 fn mcp_editable(ty: &str) -> bool {
     ty == "ai" || ty == "op:in" || ty == "op:out" || ty == "note"
-        || ty.strip_prefix("builtin:").map(|n| BUILTINS.contains(&n)).unwrap_or(false)
+        || ty.strip_prefix("builtin:").map(crate::catalog::mcp_creatable).unwrap_or(false)
 }
 
 fn clip(s: &str, max: usize) -> (String, bool) {
@@ -1370,9 +1356,9 @@ fn create_card(b: &Bridge, params: &Value) -> R {
         }
         "builtin" => {
             let name = p_str(params, "name")?;
-            if !BUILTINS.contains(&name) {
+            if !crate::catalog::mcp_creatable(name) {
                 return Err(McpErr::new("unsupported_card_type", "この内蔵カードは MCP からは作れません")
-                    .with(json!({ "name": name, "supported": BUILTINS })));
+                    .with(json!({ "name": name, "supported": crate::catalog::mcp_creatable_names() })));
             }
             spec.insert("builtin".into(), json!(name));
             if name == "tap" {
@@ -1441,7 +1427,7 @@ fn update_card(b: &Bridge, params: &Value) -> R {
             "ai" => AI_KEYS,
             "op:out" => OUT_KEYS,
             "op:in" => &[],
-            t if t.strip_prefix("builtin:").map(|n| BUILTINS.contains(&n)).unwrap_or(false) => BUILTIN_KEYS,
+            t if t.strip_prefix("builtin:").map(crate::catalog::mcp_creatable).unwrap_or(false) => BUILTIN_KEYS,
             "note" => {
                 return Err(McpErr::new("unsupported_card_type", "付箋の本文は update_note で変更します"));
             }

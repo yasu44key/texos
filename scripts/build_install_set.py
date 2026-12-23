@@ -194,14 +194,15 @@ def readme(version: str) -> str:
         "- **道具のインストールガイド.md** — レシピの「要るもの」の入手先と注意点。まずこれ",
         "- **ユーザーズチップス.md** — フィルタの組み方のレシピ集（文章版）",
         "- **AIエージェント向け_フロー構築規約.md** — **AI に仕組みを組ませるための規約**。",
-        "  Claude や ChatGPT にこの文書と `ツール\\texos_flow.py` を渡して",
+        "  Claude や ChatGPT にこの文書と `ツール\\texos_flow.py`・`ツール\\texos_catalog.json` を渡して",
         "  「TexoS で○○する仕組みを作って」と頼むと、カードを並べてくれます",
         "- **カード化プログラム作成規約.md** — 自作プログラムをカードに載せるときの約束",
         "- **更新履歴.md** — 版ごとの変更点", "",
         "## 4. ツール", "",
         "- **プロジェクトの引っ越し.py** — 上の 2. で使う",
         "- **texos_flow.py** — AI がフローを組むための足場（規約と1組）",
-        "- **texos_dryrun.py** — TexoS を起動せずにフローを1周流して確かめる", "",
+        "- **texos_dryrun.py** — TexoS を起動せずにフローを1周流して確かめる",
+        "- **texos_catalog.json** — 内蔵カードの台帳。上の2つが隣から読む（いっしょに置く・渡す）", "",
         "どちらも Python 3.10 以降で動きます。", "",
         "---", "",
         "## 困ったとき", "",
@@ -273,6 +274,9 @@ def main() -> int:
             encoding="utf-8", newline="\n").write(MIGRATE)
     for t in TOOLS:
         shutil.copy2(os.path.join(REPO, "scripts", t), os.path.join(tool_dir, t))
+    # V2.4: texos_flow.py / texos_dryrun.py は内蔵カードの台帳を隣から読む。
+    shutil.copy2(os.path.join(REPO, "src", "catalog", "builtins.json"),
+                 os.path.join(tool_dir, "texos_catalog.json"))
     print(f"  ツール: プロジェクトの引っ越し.py / {' / '.join(TOOLS)}")
 
     io.open(os.path.join(dest, "はじめにお読みください.md"), "w",

@@ -95,6 +95,9 @@ def リグを用意(reset: bool = False) -> None:
     shutil.copy2(os.path.join(同梱, "組み立てる.py"), リグ)
     shutil.copy2(os.path.join(同梱, "ツール", "texos_agent.py"), os.path.join(リグ, "ツール"))
     shutil.copy2(os.path.join(SCRIPTS, "texos_flow.py"), os.path.join(リグ, "ツール"))
+    # V2.4: texos_flow.py は内蔵カードの台帳を隣から読む。
+    shutil.copy2(os.path.join(REPO, "src", "catalog", "builtins.json"),
+                 os.path.join(リグ, "ツール", "texos_catalog.json"))
 
 
 def 聞く(会話: list[dict]) -> tuple[dict, float]:

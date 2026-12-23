@@ -152,6 +152,8 @@ fn check_plan(
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     std::fs::write(home.join("texos_plan.py"), PLAN_PY).map_err(|e| e.to_string())?;
     std::fs::write(home.join("texos_flow.py"), FLOW_PY).map_err(|e| e.to_string())?;
+    // V2.4: texos_flow.py は内蔵カードの台帳を自分の隣から読む。
+    std::fs::write(home.join("texos_catalog.json"), crate::catalog::BUILTINS_JSON).map_err(|e| e.to_string())?;
     let py = python_exe(app_data).ok_or("Python が見つかりません（音声カードの「音声環境を構築」で TexoS の管理環境を作れます）")?;
     // 並べる AI カードの既定モデル: card_model（無ければコンストラクタ自身のモデル）。
     let req = serde_json::json!({

@@ -351,16 +351,9 @@ pub(crate) fn trace_kind_name(spec: &flow::FilterSpec, passthrough: bool) -> Str
     if spec.is_shell() {
         return "シェル".into();
     }
-    match spec.builtin.as_deref() {
-        Some("tap") => return "記録".into(),
-        Some("ask") => return "問い合わせ".into(),
-        Some("loop") => return "反復".into(),
-        Some("import_new") => return "新規カードを登録".into(),
-        Some("voice_send") => return "会話へ送る".into(),
-        Some("rag_index") => return "索引".into(),
-        Some("rag_search") => return "文書検索".into(),
-        Some("agent") => return "エージェント".into(),
-        _ => {}
+    // V2.4: 表示名は台帳（src/catalog/builtins.json の trace_name）から。
+    if let Some(n) = spec.builtin.as_deref().and_then(crate::catalog::trace_name) {
+        return n.into();
     }
     match spec.node_kind() {
         NodeKind::Generator => "ジェネレータ".into(),

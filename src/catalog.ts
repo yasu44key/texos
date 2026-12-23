@@ -1,0 +1,39 @@
+// 内蔵カードの台帳（src/catalog/builtins.json）のフロント側の読み口。
+// docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §3。Rust 側は src-tauri/src/catalog.rs。
+import raw from "./catalog/builtins.json";
+
+export interface CatalogBuiltin {
+  name: string;
+  title: string;
+  trace_name?: string;
+  group: string;
+  /** 作用の区分: pure / project / web / local_ai / generate / device。 */
+  effect: string;
+  output: { mime?: string | null; ext?: string; by?: string };
+  /** run_builtin_agg で動く（全入力を集めて1回）。 */
+  aggregate?: boolean;
+  /** each（既定）/ gather / pass。 */
+  inputs?: string;
+  no_output?: boolean;
+  mcp?: { creatable?: boolean };
+  dryrun?: { unsupported?: string };
+}
+
+export const CATALOG: CatalogBuiltin[] = (raw as { builtins: CatalogBuiltin[] }).builtins;
+
+const BY_NAME = new Map(CATALOG.map((b) => [b.name, b]));
+
+export function catalogBuiltin(name: string | undefined | null): CatalogBuiltin | undefined {
+  return name ? BY_NAME.get(name) : undefined;
+}
+
+/** 出力の MIME を静的に推定する（Rust の catalog::output_mime と同じ規則）。null＝不明。 */
+export function builtinOutputMime(name: string | undefined | null, format?: unknown): string | null {
+  const b = catalogBuiltin(name);
+  if (!b) return null;
+  if (b.output.by === "format") {
+    const f = String(format ?? "png").toLowerCase();
+    return f === "jpg" || f === "jpeg" ? "image/jpeg" : `image/${f}`;
+  }
+  return b.output.mime ?? null;
+}

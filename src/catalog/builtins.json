@@ -1,0 +1,44 @@
+{
+  "_about": "内蔵カード（builtin）の台帳。inputs: each（既定・入力ごとに別々に実行＝ファンアウト）/ gather（全入力をまとめて1回）/ pass（素通し・何本でもファンアウトしない）。aggregate は run_builtin_agg で動くもの。docs/V2.4_スキルカードと台帳_構想_2026-12-23.md §3。振る舞いはコード（flow.rs run_builtin・flow_run.rs execute_node）、ここは事実だけ。読む側: src-tauri/src/catalog.rs・src/catalog.ts・scripts/texos_flow.py・scripts/texos_dryrun.py。新しい内蔵カードはここに1件足し、Rust に振る舞いを書く（cargo test --lib catalog:: が食い違いを教える）。",
+  "version": 1,
+  "builtins": [
+    { "name": "text_grep",    "title": "grep（正規表現で行を抽出）", "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_replace", "title": "置換（正規表現）",           "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_head",    "title": "先頭N行（head）",            "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_tail",    "title": "末尾N行（tail）",            "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_sort",    "title": "行の並べ替え（sort）",       "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_count",   "title": "行数・単語数・文字数（wc）", "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_cut",     "title": "列の取り出し（cut）",        "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_convert", "title": "文字コード変換（→ UTF-8）",  "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+    { "name": "text_concat",  "title": "連結（cat）",                "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" },  "aggregate": true, "mcp": { "creatable": true }, "inputs": "gather" },
+    { "name": "text_diff",    "title": "差分（diff）",               "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "diff" }, "aggregate": true, "mcp": { "creatable": true }, "inputs": "gather" },
+    { "name": "text_paste",   "title": "行の横結合（paste）",        "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" },  "aggregate": true, "mcp": { "creatable": true }, "inputs": "gather" },
+    { "name": "md_codeblock", "title": "コードブロック抽出（Markdown → ソース）", "group": "text", "effect": "pure", "output": { "mime": "text/plain", "ext": "txt" }, "mcp": { "creatable": true } },
+
+    { "name": "img_resize",   "title": "画像リサイズ（幅指定）", "group": "image", "effect": "pure", "output": { "mime": "image/png", "ext": "png" } },
+    { "name": "img_convert",  "title": "画像 形式変換",          "group": "image", "effect": "pure", "output": { "by": "format" } },
+
+    { "name": "ai",           "title": "AI",                          "trace_name": "AI",       "group": "ai", "effect": "local_ai", "output": { "mime": "text/markdown", "ext": "md" } },
+    { "name": "t2i",          "title": "画像生成 Text-To-Image",      "trace_name": "画像生成", "group": "ai", "effect": "generate", "output": { "mime": "image/png", "ext": "png" }, "dryrun": { "unsupported": "画像生成（常駐デーモンが要る）" }, "inputs": "gather" },
+    { "name": "t23d",         "title": "3D生成 Image-To-3D（画像→3Dモデル）", "trace_name": "3D生成", "group": "ai", "effect": "generate", "output": { "mime": "model/gltf-binary", "ext": "glb" }, "dryrun": { "unsupported": "3D生成（常駐デーモンが要る）" }, "inputs": "gather" },
+    { "name": "rag_index",    "title": "文書の索引（rag_index）",     "trace_name": "索引",     "group": "ai", "effect": "local_ai", "output": { "mime": "text/markdown", "ext": "md" }, "dryrun": { "unsupported": "文書の索引（埋め込みサーバーが要る）" }, "inputs": "gather" },
+    { "name": "rag_search",   "title": "文書検索（rag_search）",      "trace_name": "文書検索", "group": "ai", "effect": "local_ai", "output": { "mime": "text/markdown", "ext": "md" }, "dryrun": { "unsupported": "文書検索（埋め込みサーバーと索引が要る）" }, "inputs": "gather" },
+    { "name": "agent",        "title": "エージェント",                "trace_name": "エージェント", "group": "ai", "effect": "local_ai", "output": { "mime": null } },
+    { "name": "construct",    "title": "コンストラクタ",              "group": "ai", "effect": "local_ai", "output": { "mime": null } },
+
+    { "name": "web_fetch",    "title": "Webページ取得（web_fetch）",   "group": "web", "effect": "web", "output": { "mime": null, "ext": "md" }, "dryrun": { "unsupported": "Web取得" } },
+    { "name": "web_feed",     "title": "フィード取得（web_feed）",     "group": "web", "effect": "web", "output": { "mime": "text/markdown", "ext": "md" }, "dryrun": { "unsupported": "フィード取得" } },
+    { "name": "web_search",   "title": "Web検索（web_search）",        "group": "web", "effect": "web", "output": { "mime": "text/markdown", "ext": "md" }, "dryrun": { "unsupported": "Web検索（SearXNG デーモンが要る）" } },
+    { "name": "web_capture",  "title": "ページキャプチャ（web_capture）", "group": "web", "effect": "web", "output": { "mime": "image/png", "ext": "png" }, "dryrun": { "unsupported": "ページ保存" } },
+    { "name": "to_url",       "title": "URLカード化（to_url）",        "group": "web", "effect": "pure", "output": { "mime": "text/plain" }, "dryrun": { "unsupported": "URLカード化" } },
+
+    { "name": "select",       "title": "セレクタ（最初の有データ枝を採用）", "trace_name": "セレクタ", "group": "control", "effect": "pure", "output": { "mime": null }, "dryrun": { "unsupported": "セレクタ" } },
+    { "name": "tap",          "title": "記録（途中を残す・素通し）",   "trace_name": "記録",       "group": "control", "effect": "project", "output": { "mime": null }, "mcp": { "creatable": true }, "inputs": "pass" },
+    { "name": "ask",          "title": "問い合わせ（途中で人に聞く）", "trace_name": "問い合わせ", "group": "control", "effect": "pure", "output": { "mime": null }, "dryrun": { "unsupported": "問い合わせカード（人の答えを待つので試走では止まる）" }, "inputs": "pass" },
+    { "name": "loop",         "title": "反復（納得するまで繰り返す）", "trace_name": "反復",       "group": "control", "effect": "pure", "output": { "mime": null }, "dryrun": { "unsupported": "反復カード（周回制御は flow_run.rs の実行文脈に依存する）" }, "inputs": "pass" },
+
+    { "name": "speak",        "title": "読み上げ（speak）",                   "group": "device",  "effect": "device",  "output": { "mime": null }, "no_output": true, "dryrun": { "unsupported": "読み上げ" } },
+    { "name": "voice_send",   "title": "会話へ送る（テキストを会話コマンドへ）", "trace_name": "会話へ送る", "group": "device", "effect": "device", "output": { "mime": null }, "no_output": true, "dryrun": { "unsupported": "会話へ送る（稼働中の会話コマンドが要る）" } },
+    { "name": "import_new",   "title": "新規カードを登録",                    "trace_name": "新規カードを登録", "group": "project", "effect": "project", "output": { "mime": null }, "no_output": true, "dryrun": { "unsupported": "新規カードの登録" } }
+  ]
+}

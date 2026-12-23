@@ -665,6 +665,7 @@ pub struct RelationInfo {
 // 旧単一ファイル時代の相互参照を維持する（名前は全モジュールで一意）。
 // ---------------------------------------------------------------------------
 mod ai;
+mod catalog;
 mod clipboard_in;
 mod filters;
 mod flow_run;

@@ -273,44 +273,10 @@ fn collect_ops(
     (ops_into, dangling, dangling_ios)
 }
 
-/// filterOutputMime（front model.ts）の Rust 版。外部コマンドは出力 MIME 不明で None。
+/// 出力の MIME を静的に推定する（front の src/catalog.ts filterOutputMime と同じ）。外部コマンドは不明で None。
+/// V2.4: 表は台帳（src/catalog/builtins.json の output）へ移した。
 fn filter_output_mime(spec: &flow::FilterSpec) -> Option<String> {
-    match spec.builtin.as_deref() {
-        // v1.5.12 P1: Unix標準テキストフィルタ群（head/tail/sort/count/cut/convert）も text/plain。
-        // v1.5.17 P2: 集約系（concat/diff/paste）も text/plain（diff の実体拡張子は .diff）。
-        Some("text_grep") | Some("text_replace") | Some("md_codeblock") | Some("text_head")
-        | Some("text_tail") | Some("text_sort") | Some("text_count") | Some("text_cut")
-        | Some("text_convert") | Some("text_concat") | Some("text_diff") | Some("text_paste") => {
-            Some("text/plain".into())
-        }
-        Some("ai") => Some("text/markdown".into()),
-        Some("t2i") | Some("img_resize") => Some("image/png".into()),
-        // v2.0 t23d は常に glb を吐く
-        Some("t23d") => Some("model/gltf-binary".into()),
-        // v1.7 P1: web_fetch は通常 text/markdown だが、text/html 以外の直リンクは
-        // raw のまま実身化する（画像/csv/json…）ため静的には不明＝チェックしない。
-        Some("web_fetch") => None,
-        // v1.7 P3: web_feed は常に記事カード（Markdown）を吐く。
-        Some("web_feed") => Some("text/markdown".into()),
-        // Web検索 P2: web_search は常に結果一覧（Markdown）を吐く。
-        Some("web_search") => Some("text/markdown".into()),
-        // V1.13 P1: RAG の索引レポート・検索結果は Markdown。
-        Some("rag_index") | Some("rag_search") => Some("text/markdown".into()),
-        // v1.7 P4: web_capture は常にスクリーンショット（PNG）を吐く。
-        Some("web_capture") => Some("image/png".into()),
-        // v1.7 P5: to_url のペイロードは URL 文字列（text/plain）— 下流に繋げば
-        // web_fetch 等の入力になり、終端なら URL カードとして着地する。
-        Some("to_url") => Some("text/plain".into()),
-        Some("img_convert") => {
-            let f = spec.format.as_deref().unwrap_or("png").to_lowercase();
-            Some(if f == "jpg" || f == "jpeg" {
-                "image/jpeg".into()
-            } else {
-                format!("image/{f}")
-            })
-        }
-        _ => None,
-    }
+    crate::catalog::output_mime(spec.builtin.as_deref()?, spec.format.as_deref())
 }
 
 /// パス正規化（比較用・末尾区切りとスラッシュ向きを揃え小文字化）。canonicalize は

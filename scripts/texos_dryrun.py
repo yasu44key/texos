@@ -34,20 +34,25 @@ import time
 import urllib.error
 import urllib.request
 
-AGGREGATE_BUILTINS = {"text_concat", "text_diff", "text_paste"}
-UNSUPPORTED = {
-    "ask": "問い合わせカード（人の答えを待つので試走では止まる）",
-    "loop": "反復カード（周回制御は flow_run.rs の実行文脈に依存する）",
-    "t2i": "画像生成（常駐デーモンが要る）",
-    "t23d": "3D生成（常駐デーモンが要る）",
-    "web_fetch": "Web取得", "web_feed": "フィード取得", "web_capture": "ページ保存",
-    "web_search": "Web検索（SearXNG デーモンが要る）",
-    "rag_index": "文書の索引（埋め込みサーバーが要る）",
-    "rag_search": "文書検索（埋め込みサーバーと索引が要る）",
-    "to_url": "URLカード化", "speak": "読み上げ", "import_new": "新規カードの登録",
-    "voice_send": "会話へ送る（稼働中の会話コマンドが要る）",
-    "select": "セレクタ",
-}
+# V2.4: 内蔵カードの事実は台帳（src/catalog/builtins.json）から読む。
+# コンストラクタの作業場では TexoS が隣に texos_catalog.json として書き出す（construct.rs）。
+def _load_catalog() -> list:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(here, "texos_catalog.json"),
+              os.path.join(here, "..", "src", "catalog", "builtins.json")):
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)["builtins"]
+    raise RuntimeError("内蔵カードの台帳（texos_catalog.json / src/catalog/builtins.json）が見つかりません")
+
+
+CATALOG = {b["name"]: b for b in _load_catalog()}
+
+# run_builtin_agg で動く集約カード（試走で全入力を1回で渡すもの）。
+AGGREGATE_BUILTINS = {n for n, b in CATALOG.items() if b.get("aggregate")}
+# 試走できないカード（理由つき）。builtin でない問い合わせ・反復も builtin 名で入っている。
+UNSUPPORTED = {n: b["dryrun"]["unsupported"] for n, b in CATALOG.items()
+               if b.get("dryrun", {}).get("unsupported")}
 _AGG_CMD = re.compile(r"\{in\*\}|\{in([2-9]|[1-9]\d+)\}")
 
 

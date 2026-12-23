@@ -41,7 +41,21 @@ OP_SENTINEL = "op:empty"
 # 発行（リクエスト）側の op。flow ではなく request() で繋ぐ。
 REQUEST_OPS = ("trigger", "timer", "watch", "voice")
 # 出力カードを作らない内蔵（flow.rs is_self_contained と同じ）。
-NO_OUTPUT_BUILTINS = ("speak", "import_new", "voice_send")
+# V2.4: 内蔵カードの事実は台帳（src/catalog/builtins.json）から読む。
+# コンストラクタの作業場では TexoS が隣に texos_catalog.json として書き出す（construct.rs）。
+def _load_catalog() -> list:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(here, "texos_catalog.json"),
+              os.path.join(here, "..", "src", "catalog", "builtins.json")):
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)["builtins"]
+    raise RuntimeError("内蔵カードの台帳（texos_catalog.json / src/catalog/builtins.json）が見つかりません")
+
+
+CATALOG = {b["name"]: b for b in _load_catalog()}
+
+NO_OUTPUT_BUILTINS = tuple(n for n, b in CATALOG.items() if b.get("no_output"))
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS real_bodies (
@@ -84,9 +98,9 @@ CREATE INDEX IF NOT EXISTS idx_rel_from ON relations(from_id);
 # t2i / t23d も集約（flow_run.rs: T2i/T23d は全入力を集めて1回＝テキスト→プロンプト・画像→元画像）。
 # rag_index / rag_search も全入力をまとめて受ける（flow_run.rs: 索引＝出典つきで全部読む・
 # 検索＝索引レポートと問いを見分ける）。
-AGGREGATE_BUILTINS = {"text_concat", "text_diff", "text_paste", "t2i", "t23d", "rag_index", "rag_search"}
+AGGREGATE_BUILTINS = {n for n, b in CATALOG.items() if b.get("inputs") == "gather"}
 # 素通し系（入力を何本受けてもファンアウトしない）。
-PASSTHROUGH_BUILTINS = {"tap", "loop", "ask"}
+PASSTHROUGH_BUILTINS = {n for n, b in CATALOG.items() if b.get("inputs") == "pass"}
 
 # 拡張子 → MIME。**正本は `src-tauri/src/util.rs: mime_for_ext`** で、ここはその写し。
 # ここに無い拡張子は application/octet-stream になり、`accept_mime="text/*"` の
@@ -724,13 +738,13 @@ class Project:
                 spec = c["spec"]
                 pre = spec.get("prefix")
                 b = spec.get("builtin")
-                # flow.rs の run_builtin が返す拡張子に合わせる（text_* は txt・AI は md）
-                ext = spec.get("output_ext") or {
-                    "t2i": "png", "t23d": "glb", "text_diff": "diff",
-                    "web_capture": "png", "img_convert": spec.get("format") or "png",
-                    "ai": "md", "web_fetch": "md", "web_search": "md", "md_codeblock": "txt",
-                }.get(b) or ("txt" if (b or "").startswith("text_") else
-                             "md" if b else "bin")
+                # flow.rs の run_builtin が返す拡張子に合わせる（台帳の output.ext。img_convert は format）
+                cat_out = CATALOG.get(b or "", {}).get("output", {})
+                ext = spec.get("output_ext") or (
+                    (spec.get("format") or "png") if cat_out.get("by") == "format"
+                    else cat_out.get("ext")
+                ) or ("txt" if (b or "").startswith("text_") else
+                      "md" if b else "bin")
                 if b in NO_OUTPUT_BUILTINS:
                     r.append((c["label"], "（出力カードなし）"))
                 elif "{out*}" in (spec.get("cmd") or ""):

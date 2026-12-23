@@ -2,6 +2,7 @@
 // バックエンド（list_objects / list_notes）の行型と、型に依存する判定関数を置く。
 import type { ShapeInfo } from "./objects/ShapeCard";
 import { pointInShape } from "./shapes/hit";
+import { builtinOutputMime } from "./catalog";
 
 export interface VirtualBodyInfo {
   id: string;
@@ -242,37 +243,11 @@ export function mimeMatches(accept: string, mime: string): boolean {
 
 // v1.4 連鎖: フィルタ→フィルタ接続の型チェック用に、フィルタの出力MIMEを静的に推定。
 // null = 不明（チェックしない。外部コマンドの出力は実行時にバックエンドが判定）。
+// V2.4: 表は台帳（src/catalog/builtins.json の output）へ移した（Rust の preflight.rs も同じ台帳を読む）。
 export function filterOutputMime(filterRef: string | null): string | null {
   try {
     const s = JSON.parse(filterRef ?? "{}");
-    if (s.builtin === "text_grep" || s.builtin === "text_replace") return "text/plain";
-    // v1.5.12 P1: Unix標準テキストフィルタ群も常に text/plain を吐く
-    // v1.5.17 P2: 集約系（concat/diff/paste）も text/plain（diff の実体拡張子は .diff）
-    if (["text_head", "text_tail", "text_sort", "text_count", "text_cut", "text_convert",
-         "text_concat", "text_diff", "text_paste"].includes(s.builtin))
-      return "text/plain";
-    if (s.builtin === "ai") return "text/markdown"; // v1.4.0 AIフィルタは常にMDを吐く
-    // v1.7 P1 web_fetch: 通常は text/markdown だが、HTML 以外の直リンクは raw のまま
-    // 実身化する（画像/csv/json…）ため静的には不明＝null（チェックしない）。
-    if (s.builtin === "web_fetch") return null;
-    // v1.7 P3 web_feed: 常に記事カード（Markdown）を吐く
-    if (s.builtin === "web_feed") return "text/markdown";
-    // Web検索 P2 web_search: 常に結果一覧（Markdown）を吐く
-    if (s.builtin === "web_search") return "text/markdown";
-    // V1.13 P1 RAG: 索引レポート・検索結果は Markdown
-    if (s.builtin === "rag_index" || s.builtin === "rag_search") return "text/markdown";
-    // v1.7 P4 web_capture: 常にスクリーンショット（PNG）を吐く
-    if (s.builtin === "web_capture") return "image/png";
-    // v1.7 P5 to_url: URL 文字列（text/plain）— 下流接続可・終端なら URL カード着地
-    if (s.builtin === "to_url") return "text/plain";
-    if (s.builtin === "t2i") return "image/png"; // v1.5 Text-To-Image は常にPNGを吐く
-    if (s.builtin === "t23d") return "model/gltf-binary"; // v2.0 Image-To-3D は常にglbを吐く
-    if (s.builtin === "md_codeblock") return "text/plain"; // v1.4.0 コード抽出（→gcc等）
-    if (s.builtin === "img_resize") return "image/png";
-    if (s.builtin === "img_convert") {
-      const f = String(s.format ?? "png").toLowerCase();
-      return f === "jpg" || f === "jpeg" ? "image/jpeg" : `image/${f}`;
-    }
+    return builtinOutputMime(s.builtin, s.format);
   } catch {
     /* 壊れた定義は不明扱い */
   }
